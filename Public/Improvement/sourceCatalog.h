@@ -32,6 +32,9 @@ public:
     // Every reviewable file, sorted.
     [[nodiscard]] std::vector<std::string> Files() const;
 
+    // Fresh count for status without changing ordinary source selection.
+    [[nodiscard]] std::size_t StatusFileCount() const;
+
     // Bounded read of a reviewable file. False, with a reason, for anything else.
     [[nodiscard]] bool Read(const std::string& relativePath, std::string& outContent, std::string& outError) const;
 
@@ -45,6 +48,7 @@ public:
     [[nodiscard]] std::vector<std::string> Resolve(const std::string& target) const;
 
 private:
+    [[nodiscard]] std::vector<std::string> ScanFiles(bool forStatus) const;
     std::filesystem::path root;
 };
 

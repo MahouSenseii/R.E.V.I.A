@@ -7,6 +7,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdio>
+#include <iterator>
 #include <sstream>
 
 namespace revia::improvement
@@ -41,16 +42,16 @@ std::string Short(std::string text, const std::size_t limit)
 }
 
 // "Private/Speech/speechService.cpp:700" -> the path and line 700.
-std::pair<std::string, std::size_t> SplitLineSuffix(const std::string& target)
+std::pair<std::string, std::optional<std::size_t>> SplitLineSuffix(const std::string& target)
 {
     const std::size_t colon = target.rfind(':');
-    if (colon == std::string::npos || colon + 1 >= target.size() || colon == 1) return {target, 1};
+    if (colon == std::string::npos || colon + 1 >= target.size() || colon == 1) return {target, std::nullopt};
     const std::string digits = target.substr(colon + 1);
     if (!std::all_of(digits.begin(), digits.end(),
             [](const unsigned char character) { return std::isdigit(character) != 0; }) ||
         digits.size() > 7)
     {
-        return {target, 1};
+        return {target, std::nullopt};
     }
     return {target.substr(0, colon), static_cast<std::size_t>(std::stoul(digits))};
 }
@@ -120,17 +121,62 @@ bool ImprovementAgent::Request(const std::string& target, std::string& outMessag
             "under Private/, Public/ or Desktop/, or a component like voice or memory.";
         return false;
     }
+    // An exact filename can name multiple files. Ask which path rather than
+    // treating alphabetical order as the intent (or checking the wrong line).
+    if (files.size() > 1)
+    {
+        auto lower = [](std::string text)
+        {
+            std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c)
+            {
+                return static_cast<char>(std::tolower(c));
+            });
+            return text;
+        };
+        const auto first = std::find_if_not(wanted.begin(), wanted.end(),
+            [](unsigned char c) { return std::isspace(c) != 0; });
+        const auto last = std::find_if_not(wanted.rbegin(), wanted.rend(),
+            [](unsigned char c) { return std::isspace(c) != 0; }).base();
+        if (first < last)
+        {
+            const std::string name = lower(std::string(first, last));
+            std::vector<std::string> exact;
+            for (const auto& path : files)
+                if (lower(path.substr(path.find_last_of('/') + 1)) == name) exact.push_back(path);
+            // With an explicit line, two C++ files sharing a stem are not interchangeable.
+            if (line && exact.empty())
+            {
+                const std::string cppName = name + ".cpp";
+                const auto namesCpp = [&](const std::string& path)
+                {
+                    return lower(path.substr(path.find_last_of('/') + 1)) == cppName;
+                };
+                if (namesCpp(files.front()))
+                    std::copy_if(files.begin(), files.end(), std::back_inserter(exact), namesCpp);
+            }
+            if (exact.size() > 1)
+            {
+                outMessage = "That filename matches more than one file. Use the full relative path: ";
+                for (std::size_t i = 0; i < std::min<std::size_t>(exact.size(), 3); ++i)
+                    outMessage += (i == 0 ? "" : ", ") + exact[i];
+                if (exact.size() > 3) outMessage += " (and " + std::to_string(exact.size() - 3) + " more)";
+                outMessage += ".";
+                if (line) outMessage += " Requested line: " + std::to_string(*line) + ".";
+                return false;
+            }
+        }
+    }
     ReviewJob job;
     job.trigger = "request";
     job.file = files.front();
-    job.startLine = line;
+    job.startLine = line.value_or(1);
     job.request = target;
     {
         std::lock_guard lock(mutex);
         requests.push_back(job);
     }
     wake.notify_all();
-    outMessage = "I'll review " + job.file + (line > 1 ? " from line " + std::to_string(line) : "") +
+    outMessage = "I'll review " + job.file + (line && *line > 1 ? " from line " + std::to_string(*line) : "") +
         " next and tell you if I find something worth changing." +
         (files.size() > 1 ? " (Also related: " + files[1] + ".)" : "");
     return true;
@@ -138,7 +184,7 @@ bool ImprovementAgent::Request(const std::string& target, std::string& outMessag
 
 std::string ImprovementAgent::Status() const
 {
-    std::lock_guard lock(mutex);
+    std::unique_lock lock(mutex);
     std::ostringstream text;
     if (!settings.bEnabled || !dependencies.catalog.Valid())
     {
@@ -150,9 +196,8 @@ std::string ImprovementAgent::Status() const
     const std::vector<CodeProposal> all =
         dependencies.store ? dependencies.store->All() : std::vector<CodeProposal>{};
     for (const CodeProposal& proposal : all) ++counts[static_cast<int>(proposal.status)];
-    text << "Self-review of " << dependencies.catalog.Files().size() << " source files in "
-         << dependencies.catalog.Root().generic_string() << "\n"
-         << "Proposals: " << all.size() << " (" << counts[1] << " proven and waiting for you, "
+    const SourceCatalog catalog = dependencies.catalog;
+    text << "Proposals: " << all.size() << " (" << counts[1] << " proven and waiting for you, "
          << counts[0] << " not yet proven, " << counts[2] << " failed, " << counts[3]
          << " accepted, " << counts[4] << " rejected)\n"
          << "Proving: " << (settings.bVerify && dependencies.workbench
@@ -161,7 +206,11 @@ std::string ImprovementAgent::Status() const
          << "Reviewing on her own: " << (settings.bExplore ? "yes, while you're away" : "no")
          << "\n"
          << "Last: " << lastActivity << "\n";
-    return text.str();
+    lock.unlock();
+    std::ostringstream header;
+    header << "Self-review of " << catalog.StatusFileCount() << " source files in "
+           << catalog.Root().generic_string() << "\n";
+    return header.str() + text.str();
 }
 
 std::string ImprovementAgent::Schema()

@@ -997,8 +997,68 @@ void TestMalformedTextIsReportedNotThrown()
         "Malformed text in a planner request escaped as an exception: " + output.reason);
 }
 
+void TestReviewRequestsDisambiguateExactTargets()
+{
+    SourceTree tree;
+    Write(tree.root / "Private/A/Tempo.cpp", "int A;\nint B;\n");
+    Write(tree.root / "Private/B/Tempo.cpp", "int A;\nint B;\n");
+    Write(tree.root / "Public/Tempo.h", "extern int A;\n");
+    ImprovementAgent agent;
+    ImprovementAgent::Dependencies deps;
+    deps.catalog = SourceCatalog(tree.root);
+    improvementSettings settings;
+    settings.bEnabled = true;
+    agent.Configure(settings, deps);
+    std::string message;
+    Check(!agent.Request("Tempo.cpp", message) && message.find("Private/B/Tempo.cpp") != std::string::npos,
+        "An ambiguous exact filename should ask for a full path.");
+    Check(!agent.Request("Tempo:1", message) && message.find("Requested line: 1.") != std::string::npos,
+        "An exact line, including line one, must not pick an arbitrary C++ file.");
+    Check(agent.Request("Private/B/Tempo.cpp:2", message) && message.find("from line 2") != std::string::npos,
+        "A qualified exact target should still queue the requested line.");
+    const auto count = deps.catalog.Files().size();
+    Check(agent.Status().starts_with("Self-review of " + std::to_string(count) + " source files"),
+        "Status count should match the normal catalog.");
+    Write(tree.root / "Private/B/Added.cpp", "int C;\n");
+    Check(agent.Status().starts_with("Self-review of " + std::to_string(count + 1) + " source files"),
+        "Status count should reflect files added after configuration.");
+}
+
+void TestReviewFeedbackFlattensLineBreaksWithoutChangingSavedText()
+{
+    SourceTree tree;
+    ProposalStore store;
+    std::string error;
+    const auto folder = tree.directory.root / "feedback";
+    Check(store.Initialize(folder, error), error);
+    CodeProposal proposal;
+    proposal.title = "Feedback fixture";
+    proposal.change = {"Private/Speech/qwenTtsPool.cpp", "before", "after"};
+    Check(store.Save(proposal, "", error), error);
+    std::string expected;
+    for (const std::string separator : {"\n", "\r\n", "\xc2\x85", "\xe2\x80\xa8", "\xe2\x80\xa9"})
+    {
+        std::string feedback;
+        for (int i = 0; i < 7; ++i) feedback += std::string(25, 'x') + separator;
+        feedback += "keep the tail";
+        Check(store.Decide(proposal.id, ProposalStatus::Rejected, feedback, error), error);
+        ProposalStore reopened;
+        Check(reopened.Initialize(folder, error), error);
+        const auto saved = reopened.Find(proposal.id);
+        const auto lessons = reopened.Lessons(1);
+        Check(saved && saved->feedback == feedback, "The original feedback must stay byte-identical.");
+        Check(lessons.size() == 1 && lessons[0].ends_with("keep the tail"),
+            "Pasted line breaks should not crowd out the last words of the feedback.");
+        if (expected.empty()) expected = lessons[0];
+        else Check(lessons[0] == expected, "Line-break formats should produce the same excerpt.");
+    }
+}
+
+
 void RunImprovementTests()
 {
+    TestReviewRequestsDisambiguateExactTargets();
+    TestReviewFeedbackFlattensLineBreaksWithoutChangingSavedText();
     TestSuggestionsAreParsedAndCheckedBeforeAnythingCompiles();
     TestTheChangeAppliesAndTheDiffIsOneGitAccepts();
     TestABlockMissingItsSharedIndentStillLands();

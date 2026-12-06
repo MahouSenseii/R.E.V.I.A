@@ -128,9 +128,29 @@ bool SourceCatalog::IsReviewable(const std::string& relativePath)
 
 std::vector<std::string> SourceCatalog::Files() const
 {
+    return ScanFiles(false);
+}
+
+std::size_t SourceCatalog::StatusFileCount() const
+{
+#if defined(_WIN32) && defined(__MINGW32__)
+    // Only status uses one base resolution per scan on the qualified runtime.
+    return ScanFiles(true).size();
+#else
+    return Files().size();
+#endif
+}
+
+std::vector<std::string> SourceCatalog::ScanFiles(bool forStatus) const
+{
     std::vector<std::string> files;
     if (!Valid()) return files;
     std::error_code error;
+    std::error_code baseError;
+    const auto canonicalBase = (forStatus && root.is_absolute())
+        ? std::filesystem::weakly_canonical(root, baseError)
+        : std::filesystem::path{};
+    const bool reuseBase = (forStatus && root.is_absolute()) && !baseError;
     for (const char* folder : {"Private", "Public", "Desktop", "Tools"})
     {
         const std::filesystem::path base = root / folder;
@@ -141,8 +161,16 @@ std::vector<std::string> SourceCatalog::Files() const
             iterator.increment(error))
         {
             if (!iterator->is_regular_file(error)) continue;
-            const std::string relative = actions::PathToUtf8(
-                std::filesystem::relative(iterator->path(), root, error));
+            std::filesystem::path relativePath;
+            if (!reuseBase)
+                relativePath = std::filesystem::relative(iterator->path(), root, error);
+            else
+            {
+                const auto target = std::filesystem::weakly_canonical(iterator->path(), error);
+                if (!error)
+                    relativePath = target.lexically_relative(canonicalBase);
+            }
+            const std::string relative = actions::PathToUtf8(relativePath);
             if (!error && IsReviewable(relative)) files.push_back(relative);
         }
         error.clear();

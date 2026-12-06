@@ -47,8 +47,28 @@ bool WriteWhole(const std::filesystem::path& target, const std::string& content,
 
 std::string OneLine(std::string text, const std::size_t limit)
 {
-    std::replace(text.begin(), text.end(), '\n', ' ');
-    std::replace(text.begin(), text.end(), '\r', ' ');
+    std::size_t written = 0;
+    for (std::size_t read = 0; read < text.size(); ++read)
+    {
+        const char c = text[read];
+        if (c == '\r' && read + 1 < text.size() && text[read + 1] == '\n') ++read;
+        // Pasted Unicode line breaks take one space, like ASCII line breaks.
+        const std::string_view tail(text.data() + read, text.size() - read);
+        if (c == '\xc2' && tail.starts_with("\xc2\x85"))
+        {
+            text[written++] = ' ';
+            ++read;
+            continue;
+        }
+        if (c == '\xe2' && (tail.starts_with("\xe2\x80\xa8") || tail.starts_with("\xe2\x80\xa9")))
+        {
+            text[written++] = ' ';
+            read += 2;
+            continue;
+        }
+        text[written++] = (c == '\r' || c == '\n') ? ' ' : c;
+    }
+    text.resize(written);
     if (text.size() > limit) text = utf8::Prefix(text, limit) + "...";
     return text;
 }
