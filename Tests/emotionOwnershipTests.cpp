@@ -1,4 +1,5 @@
 #include "Core/conversationMessage.h"
+#include "Identity/personaIdentity.h"
 #include "Identity/activePersona.h"
 #include "Core/profile.h"
 #include "LLM/endpointSettings.h"
@@ -315,7 +316,8 @@ void TestPerTurnStateLeavesTheSystemMessageStable()
     service.ApplySettings(settings, embeddings, profile);
     const json legacy = send("Current state: excited.");
     const auto& legacyMessages = legacy.at("messages");
-    Check(legacyMessages.front().value("content", "") == "You are Revia.\n\nCurrent state: excited." &&
+    Check(legacyMessages.front().value("content", "") ==
+            "You are Revia.\n\n" + identity::PersonaSafetyRule(identity::DescribePersona(profile)) + "\n\nCurrent state: excited." &&
         legacyMessages.back().value("content", "") == "How are you?",
         "stablePromptPrefix=false did not keep per-turn state in the system message.");
 }
