@@ -46,7 +46,7 @@ std::string StripCodeFence(const std::string& input)
 std::string GoalPlanner::PlannerPrompt()
 {
     return
-        "You are Revia's goal planner. Return exactly one JSON object and no markdown.\n"
+        "You are the companion's goal planner. Return exactly one JSON object and no markdown.\n"
         "Shape: {\"title\":\"short goal title\",\"steps\":[{\"description\":\"what this step "
         "does\",\"action\":{...},\"check\":{...},\"expected\":\"text the check output must "
         "contain\"}]}\n"
@@ -77,7 +77,7 @@ std::string GoalPlanner::PlannerPrompt()
 std::string GoalPlanner::NextStepPrompt()
 {
     return
-        "You are Revia deciding the single next action toward a goal she is already "
+        "You are the companion deciding the single next action toward a goal you are already "
         "part way through. Return exactly one JSON object and no markdown.\n"
         "The input gives the goal, the budget left, every attempt so far with what "
         "the check actually observed, and `observation`: what is on screen right now. "

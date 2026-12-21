@@ -703,7 +703,7 @@ class ContextBackend
                 const auto& firstMessage = body.at("messages").front();
                 const std::string system =
                     firstMessage.value("role", "") == "system" ? firstMessage.value("content", "") : std::string{};
-                const bool review = system.find("Revia's post-generation response reviewer") != std::string::npos;
+                const bool review = system.find("'s post-generation response reviewer") != std::string::npos;
                 const bool classification = !review && system.find("shouldRemember") != std::string::npos;
                 if (review)
                     ++reviewCalls;

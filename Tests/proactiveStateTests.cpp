@@ -1790,9 +1790,9 @@ void TestProactiveGenerationAndPublicBoundary()
     CheckCanonicalState(backend.Last());
     const auto first = SystemText(backend.Last());
     for (const auto& marker : {"PRIVATE_SUMMARY_SENTINEL", "PRIVATE_SCREEN_SENTINEL",
-        "CUE_SENTINEL", "EVIDENCE_SENTINEL", "Revia is choosing to speak first"})
+        "CUE_SENTINEL", "EVIDENCE_SENTINEL", " is choosing to speak first"})
         Check(first.find(marker) != std::string::npos, "The opening lost additive private context or evidence.");
-    Check(first.find("Your current response posture is") < first.find("Revia is choosing to speak first"),
+    Check(first.find("Your current response posture is") < first.find(" is choosing to speak first"),
         "The proactive instruction replaced or preceded canonical identity.");
 
     const auto curiosity = fixture.runtime.StartCuriosityConversation(

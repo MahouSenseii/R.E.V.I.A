@@ -257,7 +257,7 @@ void TestAPossessiveFactIsSavedAndHerToneIsLeftOut()
         seen = envelopes;
     }
     Check(seen.size() == 1 && seen.back().value("user_message", "") == "My real name is Quentin." &&
-        !seen.back().contains("revia_reply") && !seen.back().contains("assistant_message"),
+        !seen.back().contains("companion_reply") && !seen.back().contains("assistant_message"),
         "Revia's reaction was sent along with a user fact it could only mislead.");
 
     // Nothing about the user, and an opinion of hers in the reply: then her side is asked,
@@ -272,8 +272,8 @@ void TestAPossessiveFactIsSavedAndHerToneIsLeftOut()
         std::lock_guard lock(mutex);
         seen = envelopes;
     }
-    Check(seen.size() == 3 && !seen[1].contains("revia_reply") &&
-        seen[2].value("revia_reply", "").find("I love jazz") != std::string::npos,
+    Check(seen.size() == 3 && !seen[1].contains("companion_reply") &&
+        seen[2].value("companion_reply", "").find("I love jazz") != std::string::npos,
         "A reply carrying Revia's own opinion was not judged on its own.");
 
     // Each question answers only for its own side. A user fact returned by the question
@@ -329,7 +329,7 @@ void TestAPossessiveFactIsSavedAndHerToneIsLeftOut()
         std::lock_guard lock(mutex);
         Check(!envelopes.empty() && envelopes.back().contains("previous_turn") &&
                   envelopes.back()["previous_turn"].value("user", "") == "my dog Biscuit is three" &&
-                  envelopes.back()["previous_turn"].value("revia", "") == "Cute." &&
+                  envelopes.back()["previous_turn"].value("companion", "") == "Cute." &&
                   instructions.back().find("never remember a fact that appears only in previous_turn") != std::string::npos &&
                   instructions.back().find("remember the corrected fact in full") != std::string::npos,
             "The memory selector did not get the previous turn as context, or the correction rule.");
