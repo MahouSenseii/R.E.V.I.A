@@ -212,6 +212,23 @@ ChatTool SearchMemoryTool(const ToolExecutors& executors)
     return tool;
 }
 
+ChatTool RememberTool(const ToolExecutors& executors)
+{
+    ChatTool tool;
+    tool.definition = {"remember",
+        "Keep one lasting fact in your long-term memory. This is your decision: use it when something will still matter in a "
+        "later conversation, and leave passing remarks alone. Write one plain sentence. A fact about the person you are talking "
+        "with begins \"The user\"; a lasting opinion or preference of your own begins with your own name.",
+        ObjectSchema({{"about", StringSchema(4, 6, "\"person\" for a fact about them, \"self\" for one about you.")},
+                         {"fact", StringSchema(8, 300, "The fact, as one sentence.")}},
+            {"about", "fact"})};
+    tool.effect = ToolEffect::Effect;
+    tool.describe = [](const Json& arguments) { return "Remembering: " + Shown(Text(arguments, "fact")); };
+    tool.execute = [remember = executors.remember](const Json& arguments, const ToolCallContext& context)
+    { return remember(Text(arguments, "about"), Text(arguments, "fact"), context); };
+    return tool;
+}
+
 ChatTool RecallHistoryTool(const ToolExecutors& executors)
 {
     ChatTool tool;
@@ -425,6 +442,8 @@ ToolRegistry ToolRegistry::Project(const ToolPermissions& permissions, const Too
         registry.Add(WebSearchTool(executors));
     if (permissions.memoryEnabled && executors.searchMemory)
         registry.Add(SearchMemoryTool(executors));
+    if (permissions.memoryEnabled && executors.remember)
+        registry.Add(RememberTool(executors));
     if (permissions.archiveEnabled && executors.recallHistory)
         registry.Add(RecallHistoryTool(executors));
     if (permissions.documentsAvailable && executors.searchDocuments)

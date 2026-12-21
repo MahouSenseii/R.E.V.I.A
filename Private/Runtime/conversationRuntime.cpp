@@ -1,4 +1,5 @@
 #include "LLM/promptBuilder.h"
+#include "Agents/chosenMemory.h"
 #include "Agents/responseFilterSettings.h"
 #include "Core/conversationMessage.h"
 #include "Core/profile.h"
@@ -1708,6 +1709,35 @@ SessionResult ConversationRuntime::Generate(const std::string& policyInput, cons
                 return agents::ToolExecution::Fail("The turn ended before memory was searched.");
             const std::string found = router.RelatedMemories(query, call.stopToken, memoryScope);
             return agents::ToolExecution::Ok(found.empty() ? "No saved memory matches that." : found);
+        };
+        // Her own decision to keep something, beside the automatic selector. Saving is still
+        // the store's: private attributed scope, its sensitive-content gate and deduplication.
+        executors.remember = [this, memoryScope, personaName = profile.displayName](
+                                 const std::string& about, const std::string& fact, const agents::ToolCallContext& call)
+        {
+            if (!call.Admitted())
+                return agents::ToolExecution::Fail("The turn ended before the memory was saved.");
+            const agents::ChosenMemory chosen = agents::ReadChosenMemory(about, fact, personaName);
+            if (!chosen.accepted)
+                return agents::ToolExecution::Fail(chosen.reason);
+            memoryDecision decision;
+            decision.bSuccess = true;
+            decision.bShouldRemember = true;
+            decision.category = chosen.category;
+            decision.summary = chosen.summary;
+            decision.reason = "The companion chose to keep this.";
+            decision.source = "chosen";
+            decision.subject = chosen.aboutSelf ? memory::MemorySubject{memory::MemorySubjectKind::Companion, memoryScope.companionId}
+                                                : memory::ParticipantSubject(memoryScope);
+            switch (coordinator.SubmitLearnedFinding(router, std::move(decision), call.turnId, nullptr, call.admission))
+            {
+            case agents::LearnedFindingResult::Failed:
+                return agents::ToolExecution::Fail("That could not be saved.");
+            case agents::LearnedFindingResult::AlreadyExists:
+                return agents::ToolExecution::Ok("You already remember that.");
+            default:
+                return agents::ToolExecution::Ok("Saved to your long-term memory.");
+            }
         };
         if (conversationRecall)
         {

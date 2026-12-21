@@ -141,6 +141,8 @@ struct ToolExecutors
 {
     std::function<ToolExecution(const std::string& query, const ToolCallContext&)> webSearch;
     std::function<ToolExecution(const std::string& query, const ToolCallContext&)> searchMemory;
+    // The companion's own choice to keep a fact. `about` is "person" or "self".
+    std::function<ToolExecution(const std::string& about, const std::string& fact, const ToolCallContext&)> remember;
     std::function<ToolExecution(const std::string& topic, const std::string& when, bool earliest, const ToolCallContext&)> recallHistory;
     std::function<ToolExecution(const std::string& query, const ToolCallContext&)> searchDocuments;
     std::function<ToolExecution(const std::string& path, const ToolCallContext&)> readFile;
