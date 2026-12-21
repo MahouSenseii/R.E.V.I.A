@@ -1817,6 +1817,23 @@ bool configManager::LoadProfile(const std::string& profileId, aiProfile& outProf
             outProfile.bMemoryEnabled = data["memoryEnabled"].get<bool>();
         }
 
+        // Absent, non-integer, or negative leaves the age undeclared, which Identity treats
+        // as not adult. A typo therefore closes romance; it can never open it.
+        if (data.contains("age") && data["age"].is_number_integer() && data["age"].get<int>() >= 0)
+        {
+            outProfile.age = data["age"].get<int>();
+        }
+
+        if (data.contains("presentsAsChild") && data["presentsAsChild"].is_boolean())
+        {
+            outProfile.bPresentsAsChild = data["presentsAsChild"].get<bool>();
+        }
+
+        if (data.contains("reviewerAllowances") && data["reviewerAllowances"].is_string())
+        {
+            outProfile.reviewerAllowances = data["reviewerAllowances"].get<std::string>();
+        }
+
         if (data.contains("temperature"))
         {
             outProfile.temperature = data["temperature"].get<float>();
@@ -2020,6 +2037,23 @@ bool configManager::SaveProfile(const aiProfile& profile, std::string& outError)
         : profile.answerObligation == AnswerObligationMode::CharacterFirst
             ? "characterFirst"
             : "balanced";
+    if (profile.age >= 0)
+    {
+        document["age"] = profile.age;
+    }
+    else
+    {
+        document.erase("age");
+    }
+    document["presentsAsChild"] = profile.bPresentsAsChild;
+    if (profile.reviewerAllowances.empty())
+    {
+        document.erase("reviewerAllowances");
+    }
+    else
+    {
+        document["reviewerAllowances"] = profile.reviewerAllowances;
+    }
     if (profile.bHasTemperatureOverride)
     {
         document["temperature"] = profile.temperature;

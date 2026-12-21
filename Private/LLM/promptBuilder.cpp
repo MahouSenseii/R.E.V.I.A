@@ -7,6 +7,7 @@
 #include "Core/utf8.h"
 #include "Agents/conversationStylePolicy.h"
 #include "Core/speechAttribution.h"
+#include "Identity/personaIdentity.h"
 #include "Identity/promptMarkers.h"
 #include "LLM/tokenEstimate.h"
 
@@ -151,6 +152,12 @@ nlohmann::json promptBuilder::BuildMessages(const aiProfile& profile, const std:
     // recorded in the order it is concatenated, because that order decides how much of
     // the cache survives.
     record("system_prompt", profile.systemPrompt, true);
+
+    // Host text, appended after the authored prompt so no profile can remove or reword it.
+    // It depends only on the profile, so it stays inside the byte-stable prefix.
+    const std::string personaRule = revia::identity::PersonaSafetyRule(revia::identity::DescribePersona(profile));
+    systemContent += "\n\n" + personaRule;
+    record("persona_safety_rule", personaRule, true);
 
     // Posture and memories change every turn. In the system message they invalidate the
     // cache for everything after them, and for a hybrid model like Qwen3.5 llama.cpp can

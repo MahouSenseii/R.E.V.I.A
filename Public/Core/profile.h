@@ -32,4 +32,14 @@ struct aiProfile
 
     // Authored answer obligation, independent of earned state; older profiles load as Balanced.
     AnswerObligationMode answerObligation = AnswerObligationMode::Balanced;
+
+    // Declared persona age in years; -1 when the profile states none. Identity treats an
+    // undeclared age as not adult, so romance stays closed until an author declares one.
+    int age = -1;
+
+    // Authored as a child or child-like character, whatever age is declared.
+    bool bPresentsAsChild = false;
+
+    // Mannerisms of this character the reply reviewer should let through, as plain prose.
+    std::string reviewerAllowances;
 };
