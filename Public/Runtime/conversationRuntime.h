@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Agents/responseFilterSettings.h"
+#include "Diagnostics/decisionJournal.h"
 #include "Core/conversationMessage.h"
 #include "Core/profile.h"
 #include "Actions/actionTypes.h"
@@ -190,6 +191,10 @@ public:
     using DeliveredReplyObserver =
         std::function<void(const responseOutput& reply, std::uint64_t audienceRevision, const std::string& participantId)>;
     void SetDeliveredReplyObserver(DeliveredReplyObserver observer);
+    // Told about each gate decision this runtime makes itself, such as a memory the
+    // companion chose to keep, so the owner's journal can show it.
+    using DecisionObserver = std::function<void(const diagnostics::DecisionRecord&)>;
+    void SetDecisionObserver(DecisionObserver observer);
     void ResetParticipantContinuity();
     // Someone's earlier lines in this chat are withheld from this participant's context; she is
     // told so rather than left to guess. beforeTheirName: the withheld lines came before this
@@ -402,6 +407,7 @@ private:
     AutonomyContextProvider autonomyContextProvider;
     SongListProvider songListProvider;
     ChatToolProvider chatToolProvider;
+    DecisionObserver decisionObserver;
     agents::ConversationQualityMonitor qualityMonitor;
     intelligence::HumanizationController humanization;
     intelligence::IntelligenceRouter intelligenceRouter;

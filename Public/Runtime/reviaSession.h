@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Agents/answerObligation.h"
+#include "Diagnostics/decisionJournal.h"
 #include "Attachments/attachmentLibrary.h"
 #include "Core/appSettings.h"
 #include "Core/conversationMessage.h"
@@ -492,6 +493,10 @@ class ReviaSession
     [[nodiscard]] std::vector<memoryEntry> Memories() const;
     [[nodiscard]] std::vector<memoryEntry> SearchMemories(const std::string& query, std::size_t maxEntries = 50) const;
     [[nodiscard]] std::string MemoryStatus() const;
+    // What was remembered, skipped, refused or failed, newest first, for the owner to review.
+    [[nodiscard]] std::vector<diagnostics::DecisionRecord> ReviewDecisions(const diagnostics::DecisionQuery& query = {}) const;
+    // Keeps a decision in the current view for the whole archive period.
+    bool FlagDecision(const std::string& decisionId, bool flagged);
 
     // Durable conversation history. Separate from longTermMemory, which keeps curated
     // facts: this keeps what was actually said, bounded and forgettable.
@@ -1275,6 +1280,8 @@ class ReviaSession
     DocumentWorkshop documentWorkshop;
     // The guest code tools' projects and generated files. Outlives every turn's tool executors.
     agents::SandboxWorkspace sandboxWorkspace;
+    // The owner's local record of gate decisions; see ReviewDecisions.
+    diagnostics::DecisionJournal decisionJournal;
     std::string conversationSessionId;
     // Writers also hold operationMutex; this lets the window read the id without it.
     mutable std::mutex conversationIdMutex;

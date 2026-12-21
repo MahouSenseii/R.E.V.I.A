@@ -1,4 +1,5 @@
 #include "LLM/promptBuilder.h"
+#include "Memory/sensitiveContent.h"
 #include "Agents/chosenMemory.h"
 #include "Agents/responseFilterSettings.h"
 #include "Core/conversationMessage.h"
@@ -818,6 +819,11 @@ void ConversationRuntime::SetEditorContextProvider(EditorContextProvider provide
 void ConversationRuntime::SetSavedFileContextProvider(SavedFileContextProvider provider)
 {
     savedFileContextProvider = std::move(provider);
+}
+
+void ConversationRuntime::SetDecisionObserver(DecisionObserver observer)
+{
+    decisionObserver = std::move(observer);
 }
 
 void ConversationRuntime::SetDeliveredReplyObserver(DeliveredReplyObserver observer)
@@ -1712,14 +1718,38 @@ SessionResult ConversationRuntime::Generate(const std::string& policyInput, cons
         };
         // Her own decision to keep something, beside the automatic selector. Saving is still
         // the store's: private attributed scope, its sensitive-content gate and deduplication.
+        // Every outcome is reported to the owner's journal; refused text is not.
         executors.remember = [this, memoryScope, personaName = profile.displayName](
                                  const std::string& about, const std::string& fact, const agents::ToolCallContext& call)
         {
             if (!call.Admitted())
                 return agents::ToolExecution::Fail("The turn ended before the memory was saved.");
+            const auto report = [this, &call](const diagnostics::DecisionOutcome outcome, const std::string& category,
+                                    const std::string& detail, const std::string& reason)
+            {
+                if (!decisionObserver)
+                    return;
+                diagnostics::DecisionRecord record;
+                record.turnId = call.turnId;
+                record.decider = "companion";
+                record.outcome = outcome;
+                record.category = category;
+                record.detail = detail;
+                record.reason = reason;
+                decisionObserver(record);
+            };
             const agents::ChosenMemory chosen = agents::ReadChosenMemory(about, fact, personaName);
             if (!chosen.accepted)
+            {
+                report(diagnostics::DecisionOutcome::Refused, {}, {}, chosen.reason);
                 return agents::ToolExecution::Fail(chosen.reason);
+            }
+            if (memory::ContainsSensitiveContent(chosen.summary))
+            {
+                const std::string reason = "Passwords, keys and similar sensitive details are never stored.";
+                report(diagnostics::DecisionOutcome::Refused, chosen.category, {}, reason);
+                return agents::ToolExecution::Fail(reason);
+            }
             memoryDecision decision;
             decision.bSuccess = true;
             decision.bShouldRemember = true;
@@ -1732,10 +1762,13 @@ SessionResult ConversationRuntime::Generate(const std::string& policyInput, cons
             switch (coordinator.SubmitLearnedFinding(router, std::move(decision), call.turnId, nullptr, call.admission))
             {
             case agents::LearnedFindingResult::Failed:
+                report(diagnostics::DecisionOutcome::Failed, chosen.category, {}, "The memory store did not accept it.");
                 return agents::ToolExecution::Fail("That could not be saved.");
             case agents::LearnedFindingResult::AlreadyExists:
+                report(diagnostics::DecisionOutcome::AlreadyKnown, chosen.category, chosen.summary, "The same fact was already saved.");
                 return agents::ToolExecution::Ok("You already remember that.");
             default:
+                report(diagnostics::DecisionOutcome::Saved, chosen.category, chosen.summary, "The companion chose to keep this.");
                 return agents::ToolExecution::Ok("Saved to your long-term memory.");
             }
         };
