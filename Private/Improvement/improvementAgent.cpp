@@ -1,4 +1,5 @@
 #include "Improvement/improvementSettings.h"
+#include "Identity/activePersona.h"
 #include "LLM/responseTypes.h"
 #include "Improvement/improvementAgent.h"
 #include "Core/utf8.h"
@@ -239,7 +240,7 @@ std::string ImprovementAgent::Schema()
 std::string ImprovementAgent::Instructions(const ReviewJob& job, const std::vector<std::string>& lessons)
 {
     std::ostringstream text;
-    text << "You are Revia, reviewing your own source code: C++20 on Windows, and the Python "
+    text << "You are " << revia::identity::ActivePersonaName() << ", reviewing your own source code: C++20 on Windows, and the Python "
             "voice worker. You are looking for ONE real improvement in the code shown.\n\n";
     if (job.trigger == "evidence")
     {

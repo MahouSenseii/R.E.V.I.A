@@ -1,4 +1,5 @@
 #include "Agents/responseFilterSettings.h"
+#include "Identity/activePersona.h"
 #include "Core/appSettings.h"
 #include "Core/commandOutput.h"
 #include "Core/conversationMessage.h"
@@ -8461,6 +8462,7 @@ void ReviaSession::ApplyProfileLocked(const std::string& profileId, aiProfile lo
         std::lock_guard nameLock(displayNameMutex);
         displayNameSnapshot = profile.displayName;
     }
+    identity::SetActivePersonaName(profile.displayName);
     {
         // ActiveProfileSummary reads it from the window's thread.
         std::lock_guard snapshotLock(preferenceSnapshotMutex);

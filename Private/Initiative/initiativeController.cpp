@@ -1,4 +1,5 @@
 #include "Initiative/initiativeSettings.h"
+#include "Identity/activePersona.h"
 #include "Initiative/initiativeController.h"
 #include "Core/speechAttribution.h"
 #include "Audit/contentDigest.h"
@@ -61,6 +62,8 @@ bool InitiativeController::RequestQuiet(const std::string& input, const QuietClo
         normalized.pop_back();
     if (normalized.starts_with("revia "))
         normalized.erase(0, 6);
+    else if (const std::string persona = identity::ActivePersonaLabel() + " "; normalized.starts_with(persona))
+        normalized.erase(0, persona.size());
     if (normalized == "you can talk now" || normalized == "resume speaking" || normalized == "dont be quiet")
     {
         ResumeConversation();

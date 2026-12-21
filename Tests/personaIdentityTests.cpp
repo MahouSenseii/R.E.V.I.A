@@ -1,5 +1,6 @@
 #include "Agents/replyReviewPrompt.h"
 #include "Core/profile.h"
+#include "Identity/activePersona.h"
 #include "Identity/personaIdentity.h"
 #include "testSupport.h"
 
@@ -96,6 +97,15 @@ void TestSoftWordsAreRatedTogether()
     Check(decisive.presentsAsChild && decisive.decisive, "A decisive marker did not settle the rating.");
 }
 
+void TestActivePersonaNameFollowsTheAppliedProfile()
+{
+    Check(ActivePersonaName() == "Revia" && ActivePersonaLabel() == "revia", "The shipped default name changed before any profile was applied.");
+    SetActivePersonaName("Jarvis");
+    Check(ActivePersonaName() == "Jarvis" && ActivePersonaLabel() == "jarvis", "The applied profile's name was not published.");
+    SetActivePersonaName("");
+    Check(ActivePersonaLabel() == "revia", "An empty name left parsers with an empty label to match.");
+}
+
 void TestLockedPersonaGetsTheRuleEverywhere()
 {
     aiProfile profile = Butler();
@@ -122,6 +132,7 @@ void RunPersonaIdentityTests()
     TestMannerismsComeFromTheProfile();
     TestRomanceLockFailsClosed();
     TestSoftWordsAreRatedTogether();
+    TestActivePersonaNameFollowsTheAppliedProfile();
     TestLockedPersonaGetsTheRuleEverywhere();
     std::cout << "Persona identity checks passed: active name only, profile mannerisms, fail-closed romance lock, rated soft words.\n";
 }

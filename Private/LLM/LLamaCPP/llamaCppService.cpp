@@ -1,4 +1,5 @@
 #include "Core/conversationMessage.h"
+#include "Identity/activePersona.h"
 #include "Core/profile.h"
 #include "Agents/replyReviewPrompt.h"
 #include "Identity/personaIdentity.h"
@@ -396,6 +397,8 @@ namespace
 
     std::string RemoveGeneratedConversationTurns(std::string text)
     {
+        // The active persona's own label, beside the shipped default the fixed lists name.
+        const std::string personaLabel = revia::identity::ActivePersonaLabel();
         text = TrimWhitespace(std::move(text));
         std::string lowered = text;
         std::transform(lowered.begin(), lowered.end(), lowered.begin(),
@@ -404,7 +407,7 @@ namespace
                 return static_cast<char>(std::tolower(character));
             });
         std::size_t labelLength = 0;
-        if (StartsWithRoleLabel(lowered, {"revia", "assistant"}, &labelLength))
+        if (StartsWithRoleLabel(lowered, {"revia", "assistant", personaLabel}, &labelLength))
         {
             text = TrimWhitespace(text.substr(labelLength));
             lowered = text;
@@ -436,7 +439,7 @@ namespace
                     return static_cast<char>(std::tolower(character));
                 });
             if (StartsWithRoleLabel(
-                    loweredLine, {"user", "you", "human", "revia", "assistant"}))
+                    loweredLine, {"user", "you", "human", "revia", "assistant", personaLabel}))
             {
                 text = TrimWhitespace(text.substr(0, lineStart - 1));
                 break;

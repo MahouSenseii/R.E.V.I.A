@@ -1,4 +1,5 @@
 #include "Core/conversationMessage.h"
+#include "Identity/activePersona.h"
 #include "Core/profile.h"
 #include "LLM/endpointSettings.h"
 #include "LLM/tokenEstimate.h"
@@ -547,11 +548,11 @@ void TestReportedSpeechThroughSession()
         before.resentment == after.resentment && before.irritation == after.irritation,
         "The actual session renamed or penalized the messenger for a quoted insult.");
     const auto request = backend.Request();
-    Check(request.at("messages").back().value("content", "").find("speaker: another person, not the current user; addressed to: Revia") != std::string::npos,
+    Check(request.at("messages").back().value("content", "").find("speaker: another person, not the current user; addressed to: " + revia::identity::ActivePersonaName()) != std::string::npos,
         "The actual model request did not receive quoted-speaker evidence.");
     Check(session.Submit("What would you say to them directly?").succeeded,
         "Direct-reply session follow-up failed.");
-    Check(backend.Prompt().find("I=Revia, you=that person") != std::string::npos,
+    Check(backend.Prompt().find("I=" + revia::identity::ActivePersonaName() + ", you=that person") != std::string::npos,
         "The actual follow-up request lost the original quoted speaker.");
     Check(session.Submit("You said \"Why do you think I need help?\". Those were your words.").succeeded,
         "Quoted Revia correction failed.");

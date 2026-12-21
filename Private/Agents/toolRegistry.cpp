@@ -273,7 +273,7 @@ ChatTool FileTool(const bool listing, const ToolExecutors& executors, const std:
 ChatTool ReminderTool(const ToolExecutors& executors)
 {
     ChatTool tool;
-    tool.definition = {"set_reminder", "Set a reminder or timer that Revia announces when it is due.",
+    tool.definition = {"set_reminder", "Set a reminder or timer that is announced when it is due.",
         ObjectSchema({{"text", StringSchema(1, 200, "What to remind about, for example 'stretch'.")},
                          {"when", StringSchema(1, 64, "When, in plain words: 'in 10 minutes', 'at 3pm', 'tomorrow at 9am'.")}},
             {"text", "when"})};

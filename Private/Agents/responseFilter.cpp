@@ -1,4 +1,5 @@
 #include "Agents/responseFilter.h"
+#include "Identity/activePersona.h"
 #include "Agents/replyFormat.h"
 #include "Core/utf8.h"
 
@@ -329,7 +330,8 @@ std::string RemoveGeneratedConversationTurns(std::string text, bool& changed)
     // second Revia/Assistant turn after the answer has begun.
     std::string lowered = Lower(text);
     std::size_t leadingLabel = 0;
-    if (StartsWithRoleLabel(lowered, {"revia", "assistant"}, &leadingLabel))
+    const std::string personaLabel = revia::identity::ActivePersonaLabel();
+    if (StartsWithRoleLabel(lowered, {"revia", "assistant", personaLabel}, &leadingLabel))
     {
         text = Trim(text.substr(leadingLabel));
         lowered = Lower(text);
@@ -350,7 +352,7 @@ std::string RemoveGeneratedConversationTurns(std::string text, bool& changed)
             lineStart,
             lineEnd == std::string::npos ? std::string::npos : lineEnd - lineStart));
         if (StartsWithRoleLabel(
-                loweredLine, {"user", "you", "human", "revia", "assistant"}))
+                loweredLine, {"user", "you", "human", "revia", "assistant", personaLabel}))
         {
             text = Trim(text.substr(0, lineStart - 1));
             changed = true;
@@ -618,8 +620,8 @@ HardFilterResult ResponseFilter::ApplyHard(
     {
         result.text = context.internetTopicIsActive
             ? context.internetEnabled
-                ? "I'd miss the extra reach if internet lookup were turned off, but I wouldn't be hurt or blame you. I'd still be Revia and keep working locally."
-                : "Internet access is off now. I'll miss the extra reach, but I'm still here and I don't blame you—local Revia works just fine."
+                ? "I'd miss the extra reach if internet lookup were turned off, but I wouldn't be hurt or blame you. I'd still be me and keep working locally."
+                : "Internet access is off now. I'll miss the extra reach, but I'm still here and I don't blame you—I work just fine locally."
             : "I can care about our conversation without making you responsible for my emotional state.";
         result.changed = true;
         result.blocked = true;

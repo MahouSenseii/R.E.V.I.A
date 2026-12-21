@@ -1,4 +1,5 @@
 #include "Core/conversationMessage.h"
+#include "Identity/activePersona.h"
 #include "Core/speechAttribution.h"
 
 #include <algorithm>
@@ -189,10 +190,10 @@ std::string AnnotateReportedSpeech(const std::string& input)
         if (quote.speaker == QuotedSpeaker::Unknown) continue;
         result += input.substr(previous, quote.begin - previous);
         result += "\n[Quoted words; speaker: ";
-        result += quote.speaker == QuotedSpeaker::Revia ? "Revia, in an earlier turn" :
+        result += quote.speaker == QuotedSpeaker::Revia ? revia::identity::ActivePersonaName() + ", in an earlier turn" :
             quote.speaker == QuotedSpeaker::OtherPerson ? "another person, not the current user" : "the current user, in an earlier turn";
         if (quote.recipient != QuoteRecipient::Unknown)
-            result += quote.recipient == QuoteRecipient::Revia ? "; addressed to: Revia" : "; addressed to: the current user";
+            result += quote.recipient == QuoteRecipient::Revia ? "; addressed to: " + revia::identity::ActivePersonaName() : std::string("; addressed to: the current user");
         result += "]\n" + input.substr(quote.begin, quote.end - quote.begin) + "\n[End quoted words]\n";
         previous = quote.end;
     }
@@ -232,8 +233,9 @@ std::string BuildSpeechAttributionGuidance(const std::string& input, const std::
     if (current.correctsAttribution)
         guidance += " Correct the speaker mix-up briefly. A quotation of your earlier words remains something YOU said; "
             "do not attribute it to the other person or defend the previous mix-up.";
+    const std::string persona = revia::identity::ActivePersonaName();
     if (current.requestsDirectReply && other)
-        guidance += " Give the reply itself, speaking as Revia directly to that other person: I=Revia, you=that person. "
+        guidance += " Give the reply itself, speaking as " + persona + " directly to that other person: I=" + persona + ", you=that person. "
             "Answer their criticism in a few original sentences. Do not preface it with advice to the messenger, "
             "reprint the incoming message, or swap the source and target of the criticism.";
     else if (current.correctsAttribution)

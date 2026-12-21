@@ -1,4 +1,5 @@
 #include "Core/conversationMessage.h"
+#include "Identity/activePersona.h"
 #include "LLM/responseTypes.h"
 #include "Core/utf8.h"
 #include "Agents/selfInquiry.h"
@@ -168,6 +169,10 @@ bool LooksAddressedToSomeoneElse(const std::string& question)
         "how can i help", "let me know", "would you like me to",
         "do you want me to", "shall i", "sorry"
     };
+    if (lowered.find(revia::identity::ActivePersonaLabel() + ":") != std::string::npos)
+    {
+        return true;
+    }
     return std::any_of(std::begin(Signals), std::end(Signals),
         [&lowered](const std::string_view signal)
         {
@@ -260,8 +265,12 @@ bool SelfInquiryAgent::AsksForThought(const std::string& input)
             return static_cast<char>(std::tolower(character));
         });
     // Drop a leading address so "Revia, why does..." reads as "why does...".
-    static constexpr std::string_view Addresses[] = {
-        "hey revia", "hi revia", "revia", "hey", "ok", "okay", "so"};
+    // The active persona's name first, so "Jarvis, why does..." is handled like the default.
+    const std::string persona = revia::identity::ActivePersonaLabel();
+    const std::string heyPersona = "hey " + persona;
+    const std::string hiPersona = "hi " + persona;
+    const std::string_view Addresses[] = {
+        heyPersona, hiPersona, persona, "hey revia", "hi revia", "revia", "hey", "ok", "okay", "so"};
     for (const std::string_view address : Addresses)
     {
         if (lowered.starts_with(address) && lowered.size() > address.size() &&

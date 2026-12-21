@@ -1,4 +1,5 @@
 #include "Agents/answerObligation.h"
+#include "Identity/activePersona.h"
 #include "Agents/replyFormat.h"
 #include "Core/conversationMessage.h"
 #include "Agents/conversationStylePolicy.h"
@@ -610,11 +611,24 @@ namespace
     }
 }
 
+namespace
+{
+// Removes the active persona's name from the start or end of a normalized sentence, as the
+// fixed checks beside each call do for the shipped default.
+void StripPersonaAddress(std::string& normalized)
+{
+    const std::string persona = revia::identity::ActivePersonaLabel();
+    if (normalized.starts_with(persona + " ")) normalized.erase(0, persona.size() + 1);
+    if (normalized.ends_with(" " + persona)) normalized.resize(normalized.size() - persona.size() - 1);
+}
+}
+
 bool ConversationStylePolicy::IsBriefSocialTurn(const std::string& input)
 {
     std::string normalized = NormalizeSentence(input);
     if (normalized.starts_with("revia ")) normalized.erase(0, 6);
     if (normalized.ends_with(" revia")) normalized.resize(normalized.size() - 6);
+    StripPersonaAddress(normalized);
     constexpr std::string_view turns[] = {
         "hi", "hey", "hello", "good morning", "good afternoon", "good evening",
         "thanks", "thank you", "good", "great", "okay", "ok", "cool", "nice",
@@ -741,6 +755,7 @@ bool ConversationStylePolicy::LooksLikeActivityCheckIn(const std::string& input)
             normalized.erase(0, lead.size());
     if (normalized.ends_with(" revia"))
         normalized.resize(normalized.size() - 6);
+    StripPersonaAddress(normalized);
     // A bare "what are you doing?" can challenge an action she just took, so it is not a check-in.
     constexpr std::string_view CheckIns[] = {"what are you up to", "what are you up to right now", "what are you up to now",
         "what are you up to today", "what are you doing today", "what you up to", "whatcha up to", "whatcha doing",
