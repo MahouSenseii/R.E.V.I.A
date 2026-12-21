@@ -1,4 +1,5 @@
 #include "Core/conversationMessage.h"
+#include "Identity/activePersona.h"
 #include "testSupport.h"
 #include "Core/speechAttribution.h"
 #include "Identity/relationshipEvidence.h"
@@ -79,7 +80,7 @@ void TestSpeakerAndRecipientBoundaries()
     Check(corrected.correctsAttribution && corrected.refersToOtherPerson && corrected.quotes.size() == 1 &&
         corrected.quotes[0].speaker == QuotedSpeaker::Revia, "The nested correction reversed Revia's earlier words.");
     const auto annotated = AnnotateReportedSpeech(correction);
-    Check(annotated.find("speaker: Revia, in an earlier turn") != std::string::npos &&
+    Check(annotated.find("speaker: " + revia::identity::ActivePersonaName() + ", in an earlier turn") != std::string::npos &&
         annotated.find("I don't have feelings. chuckles") != std::string::npos,
         "Prompt labels lost or rewrote the actual quoted words.");
     const std::string smart = "She said \xE2\x80\x9Cyou're useless\xE2\x80\x9D. Thanks.";
@@ -144,7 +145,7 @@ void TestReportedRebuttalAndFollowup()
         {"assistant", "You need therapy. Stop making that sound."},
         {"user", "What would you say to them directly ?"}};
     const auto guidance = BuildSpeechAttributionGuidance(context.back().content, context);
-    Check(guidance.find("I=Revia, you=that person") != std::string::npos &&
+    Check(guidance.find("I=" + revia::identity::ActivePersonaName() + ", you=that person") != std::string::npos &&
         guidance.find("messenger") != std::string::npos,
         "A direct-reply follow-up did not resolve to the previous user report.");
     Check(BuildSpeechAttributionGuidance("I need therapy.", context).empty(),
