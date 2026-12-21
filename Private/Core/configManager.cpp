@@ -2037,20 +2037,18 @@ bool configManager::SaveProfile(const aiProfile& profile, std::string& outError)
         : profile.answerObligation == AnswerObligationMode::CharacterFirst
             ? "characterFirst"
             : "balanced";
+    // The persona fields have no editor yet, so a save from the desktop carries their
+    // defaults. A default must never erase what an author wrote by hand: a declared age and
+    // reviewer allowances are only ever written, and a child flag is only ever set.
     if (profile.age >= 0)
     {
         document["age"] = profile.age;
     }
-    else
+    if (profile.bPresentsAsChild)
     {
-        document.erase("age");
+        document["presentsAsChild"] = true;
     }
-    document["presentsAsChild"] = profile.bPresentsAsChild;
-    if (profile.reviewerAllowances.empty())
-    {
-        document.erase("reviewerAllowances");
-    }
-    else
+    if (!profile.reviewerAllowances.empty())
     {
         document["reviewerAllowances"] = profile.reviewerAllowances;
     }

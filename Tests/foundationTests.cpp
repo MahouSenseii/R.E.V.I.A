@@ -7215,6 +7215,19 @@ void TestProfilesAreCreatedListedAndReloaded()
         reloaded.bHasTemperatureOverride && reloaded.temperature == 0.35f,
         "A saved profile did not round-trip through LoadProfile.");
 
+    // The persona fields have no editor yet. A desktop save carries their defaults, and a
+    // default must not erase an age or reviewer allowances an author wrote by hand.
+    {
+        std::ofstream authored("Config/Profiles/companion.json", std::ios::trunc);
+        authored << R"({"id":"companion","displayName":"Companion","systemPrompt":"You are calm and brief.",)"
+            R"("age":31,"presentsAsChild":true,"reviewerAllowances":"a dry aside"})";
+    }
+    Check(config.SaveProfile(created, error), "A save over authored persona fields was refused: " + error);
+    aiProfile kept;
+    Check(config.LoadProfile("companion", kept) && kept.age == 31 && kept.bPresentsAsChild &&
+        kept.reviewerAllowances == "a dry aside",
+        "A desktop save erased the authored age, child flag or reviewer allowances.");
+
     // A profile file is hand-editable. Saving over one from the desktop editor must not
     // silently drop a key this loader does not read.
     {
