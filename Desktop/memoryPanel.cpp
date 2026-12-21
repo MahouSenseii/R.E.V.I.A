@@ -1,5 +1,6 @@
 #include "Memory/memoryTypes.h"
 #include "memoryPanel.h"
+#include "decisionReviewPanel.h"
 #include "Audit/contentDigest.h"
 
 #include <QAbstractItemView>
@@ -168,6 +169,11 @@ MemoryPanel::MemoryPanel(revia::runtime::ReviaSession& inputSession, QWidget* pa
     revisionOutcome->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     layout->addWidget(revisionOutcome);
 
+    // What was decided about memory, including what was not kept: the table above shows
+    // only what was saved.
+    decisionReview = new DecisionReviewPanel(session, this);
+    layout->addWidget(decisionReview, 1);
+
     connect(searchInput, &QLineEdit::textChanged, this, [this](const QString&) { ApplyFilter(); });
     connect(highImportanceOnly, &QCheckBox::toggled, this, [this](bool) { ApplyFilter(); });
     connect(refreshButton, &QPushButton::clicked, this, [this]() { Refresh(); });
@@ -199,6 +205,18 @@ void MemoryPanel::Refresh()
     statusLabel->setText(QString::fromStdString(session.MemoryStatus()));
     RefreshCorrectionProposals();
     ApplyFilter();
+    if (decisionReview != nullptr)
+    {
+        decisionReview->Refresh();
+    }
+}
+
+void MemoryPanel::RefreshDecisions()
+{
+    if (decisionReview != nullptr)
+    {
+        decisionReview->Refresh();
+    }
 }
 
 void MemoryPanel::RefreshCorrectionProposals()

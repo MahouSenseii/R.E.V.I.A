@@ -2150,6 +2150,8 @@ void ReviaWindow::HandleRuntimeEvent(const revia::runtime::RuntimeEvent& event)
     {
         if (event.component == "Memory" && (event.phase == "Review available" || event.phase == "Revised") && memoryPanel)
             memoryPanel->Refresh();
+        else if (event.component == "Memory" && memoryPanel)
+            memoryPanel->RefreshDecisions();
         if (event.component == "Voice")
         {
             const QString phase = QString::fromStdString(event.phase);

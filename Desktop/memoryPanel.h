@@ -16,6 +16,7 @@ class QPushButton;
 class QTableWidget;
 class QDialog;
 class QComboBox;
+class DecisionReviewPanel;
 
 // Stored records remain read-only; exact owner revisions go through the session boundary.
 class MemoryPanel final : public QWidget
@@ -24,6 +25,8 @@ class MemoryPanel final : public QWidget
     explicit MemoryPanel(revia::runtime::ReviaSession& session, QWidget* parent = nullptr);
 
     void Refresh();
+    // Only the decisions table; cheap enough to run after every memory verdict.
+    void RefreshDecisions();
     void SetRevisionSubmitter(std::function<bool(const revia::memory::MemoryRevisionRequest&)> submitter);
     void SetCorrectionProposalSubmitter(std::function<bool(const std::string&, bool)> submitter);
     void SetRevisionBusy(bool busy);
@@ -56,6 +59,7 @@ class MemoryPanel final : public QWidget
     QPushButton* reviewCorrectionButton = nullptr;
     QPushButton* rejectCorrectionButton = nullptr;
     QLabel* correctionStatus = nullptr;
+    DecisionReviewPanel* decisionReview = nullptr;
     std::vector<revia::memory::MemoryCorrectionProposal> correctionProposals;
     std::string activeCorrectionProposalId;
     QPointer<QDialog> revisionDialog;

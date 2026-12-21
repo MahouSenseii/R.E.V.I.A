@@ -5351,6 +5351,27 @@ void ReviaSession::PollBackgroundEvents()
             appLogger.Warning(event.embeddingError);
         }
 
+        // The same verdict for the owner's review. A memory she chose herself is recorded
+        // where the choice was made, with its exact outcome, so it is not repeated here.
+        // Written before the status is published, so a view refreshed by that status sees it.
+        if (!embeddingBackfill && event.decision.source != "chosen")
+        {
+            diagnostics::DecisionRecord record;
+            record.turnId = event.turnId;
+            record.decider = event.decision.source == "autonomous_research" ? "research" : "selector";
+            const bool refused = !event.decision.bShouldRemember && event.decision.reason.find("ensitive") != std::string::npos;
+            record.outcome = !event.decision.bSuccess || !event.saveSucceeded ? diagnostics::DecisionOutcome::Failed
+                             : event.wasAdded                                  ? diagnostics::DecisionOutcome::Saved
+                             : event.decision.bShouldRemember                  ? diagnostics::DecisionOutcome::AlreadyKnown
+                             : refused                                         ? diagnostics::DecisionOutcome::Refused
+                                                                               : diagnostics::DecisionOutcome::Skipped;
+            record.category = event.decision.category;
+            if (record.outcome == diagnostics::DecisionOutcome::Saved || record.outcome == diagnostics::DecisionOutcome::AlreadyKnown)
+                record.detail = event.decision.summary;
+            record.reason = event.decision.reason.empty() ? std::string("No durable fact.") : event.decision.reason;
+            (void)decisionJournal.Record(std::move(record));
+        }
+
         const std::string phase = !event.decision.bSuccess || !event.saveSucceeded ? "Error"
                                   : embeddingBackfill                              ? "Backfilled"
                                   : event.wasAdded                                 ? "Saved"
@@ -5386,26 +5407,6 @@ void ReviaSession::PollBackgroundEvents()
         // Every verdict in the log, not only failures. A validator that refused
         // "The user's real name is Quentin" as malformed was invisible for weeks because a
         // refusal and "nothing worth keeping" left the same trace: none.
-        // The same verdict for the owner's review. A memory she chose herself is recorded
-        // where the choice was made, with its exact outcome, so it is not repeated here.
-        if (event.decision.source != "chosen")
-        {
-            diagnostics::DecisionRecord record;
-            record.turnId = event.turnId;
-            record.decider = event.decision.source == "autonomous_research" ? "research" : "selector";
-            const bool refused = !event.decision.bShouldRemember && event.decision.reason.find("ensitive") != std::string::npos;
-            record.outcome = !event.decision.bSuccess || !event.saveSucceeded ? diagnostics::DecisionOutcome::Failed
-                             : event.wasAdded                                  ? diagnostics::DecisionOutcome::Saved
-                             : event.decision.bShouldRemember                  ? diagnostics::DecisionOutcome::AlreadyKnown
-                             : refused                                         ? diagnostics::DecisionOutcome::Refused
-                                                                               : diagnostics::DecisionOutcome::Skipped;
-            record.category = event.decision.category;
-            if (record.outcome == diagnostics::DecisionOutcome::Saved || record.outcome == diagnostics::DecisionOutcome::AlreadyKnown)
-                record.detail = event.decision.summary;
-            record.reason = event.decision.reason.empty() ? std::string("No durable fact.") : event.decision.reason;
-            (void)decisionJournal.Record(std::move(record));
-        }
-
         if (event.decision.bSuccess)
         {
             const std::string verdict =
