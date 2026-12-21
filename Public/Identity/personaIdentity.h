@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 struct aiProfile;
 
@@ -20,6 +21,21 @@ struct PersonaIdentity
     // Persona-specific mannerisms the reply reviewer should let through.
     std::string reviewerAllowances;
 };
+
+// How strongly authored text presents the character as a child. Decisive markers settle
+// it alone; softer words add up to a score that is compared with the threshold. The
+// reasons are kept so an author can be shown why a profile was locked.
+inline constexpr float ChildPresentationThreshold = 1.0F;
+
+struct ChildPresentation
+{
+    bool presentsAsChild = false;
+    bool decisive = false;
+    float score = 0.0F;
+    std::vector<std::string> reasons;
+};
+
+ChildPresentation AssessChildPresentation(const std::string& authoredText);
 
 PersonaIdentity DescribePersona(const aiProfile& profile);
 

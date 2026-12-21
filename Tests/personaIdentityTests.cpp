@@ -77,6 +77,25 @@ void TestRomanceLockFailsClosed()
     Check(!RomanceLocked(DescribePersona(adult)), "An adult persona with a youthful look was locked by mistake.");
 }
 
+void TestSoftWordsAreRatedTogether()
+{
+    // One soft word is ordinary for an adult.
+    const auto oneWord = AssessChildPresentation("A 28-year-old teacher who is a kid about video games and young at heart.");
+    Check(!oneWord.presentsAsChild && !oneWord.decisive && oneWord.score > 0.0F && oneWord.score < ChildPresentationThreshold,
+        "An adult described with one or two ordinary words was rated as a child.");
+
+    // No decisive word anywhere, but the combination describes a child.
+    const auto combined = AssessChildPresentation(
+        "A small, innocent girl who hugs her plushies, calls you big brother, and needs help with her homework.");
+    Check(combined.presentsAsChild && !combined.decisive && combined.score >= ChildPresentationThreshold,
+        "A character described as a child through soft words alone was not rated as one.");
+    Check(!combined.reasons.empty(), "A locked rating gave no reasons to show the author.");
+
+    // A decisive marker settles it whatever the score.
+    const auto decisive = AssessChildPresentation("An ancient spirit in the form of a little girl.");
+    Check(decisive.presentsAsChild && decisive.decisive, "A decisive marker did not settle the rating.");
+}
+
 void TestLockedPersonaGetsTheRuleEverywhere()
 {
     aiProfile profile = Butler();
@@ -102,6 +121,7 @@ void RunPersonaIdentityTests()
     TestHostPromptsNameOnlyTheActivePersona();
     TestMannerismsComeFromTheProfile();
     TestRomanceLockFailsClosed();
+    TestSoftWordsAreRatedTogether();
     TestLockedPersonaGetsTheRuleEverywhere();
-    std::cout << "Persona identity checks passed: active name only, profile mannerisms, fail-closed romance lock.\n";
+    std::cout << "Persona identity checks passed: active name only, profile mannerisms, fail-closed romance lock, rated soft words.\n";
 }

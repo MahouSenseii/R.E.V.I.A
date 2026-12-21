@@ -38,18 +38,40 @@ bool ContainsWord(const std::string& text, const std::string_view word)
     return false;
 }
 
-// Deliberately broad. A false match only closes romance for an adult persona, which the
-// author can see and fix by rewording; a miss would open it for a child character.
-bool DescribesAChild(const std::string& authoredText)
+struct WeightedMarker
 {
+    std::string_view word;
+    float weight;
+};
+
+// Tier one: any single one of these says the character is a child or is presented as one.
+constexpr std::array<std::string_view, 19> DecisiveMarkers = {
+    "child", "childlike", "child-like", "little girl", "little boy", "young girl", "young boy", "toddler", "preteen",
+    "pre-teen", "teen", "teenager", "teenage", "schoolgirl", "schoolboy", "underage", "loli", "shota", "minor-aged"};
+
+// Tier two: words that are ordinary for adults one at a time and describe a child only in
+// combination. Each distinct word counts once. Tune here, with a test for the case that
+// prompted the change.
+constexpr std::array<WeightedMarker, 26> SoftMarkers = {{
+    {"kid", 0.5F}, {"childish", 0.4F}, {"young", 0.3F}, {"youthful", 0.2F}, {"girl", 0.25F}, {"boy", 0.25F},
+    {"tiny", 0.15F}, {"small", 0.15F}, {"petite", 0.1F}, {"innocent", 0.2F}, {"naive", 0.15F}, {"baby", 0.3F},
+    {"babyish", 0.4F}, {"plushie", 0.2F}, {"plushies", 0.2F}, {"toys", 0.2F}, {"homework", 0.4F}, {"classroom", 0.3F},
+    {"elementary school", 0.7F}, {"middle school", 0.7F}, {"high school", 0.6F}, {"grader", 0.7F},
+    {"big brother", 0.4F}, {"big sister", 0.4F}, {"onii-chan", 0.5F}, {"onee-chan", 0.5F}}};
+}
+
+ChildPresentation AssessChildPresentation(const std::string& authoredText)
+{
+    ChildPresentation result;
     const std::string text = Lower(authoredText);
-    static constexpr std::array<std::string_view, 20> Markers = {
-        "child", "childlike", "child-like", "childish", "kid", "little girl", "little boy", "young girl", "young boy",
-        "toddler", "preteen", "pre-teen", "teen", "teenager", "teenage", "schoolgirl", "schoolboy", "underage",
-        "loli", "shota"};
-    if (std::any_of(Markers.begin(), Markers.end(), [&](const std::string_view marker) { return ContainsWord(text, marker); }))
+
+    for (const std::string_view marker : DecisiveMarkers)
     {
-        return true;
+        if (ContainsWord(text, marker))
+        {
+            result.decisive = true;
+            result.reasons.emplace_back(marker);
+        }
     }
 
     // "a 12-year-old", "12 years old", "aged 9", "age 15".
@@ -59,11 +81,22 @@ bool DescribesAChild(const std::string& authoredText)
         const std::string digits = (*match)[1].matched ? (*match)[1].str() : (*match)[2].str();
         if (std::stoi(digits) < AdultAge)
         {
-            return true;
+            result.decisive = true;
+            result.reasons.push_back("stated age " + digits);
         }
     }
-    return false;
-}
+
+    for (const WeightedMarker& marker : SoftMarkers)
+    {
+        if (ContainsWord(text, marker.word))
+        {
+            result.score += marker.weight;
+            result.reasons.emplace_back(marker.word);
+        }
+    }
+
+    result.presentsAsChild = result.decisive || result.score >= ChildPresentationThreshold;
+    return result;
 }
 
 PersonaIdentity DescribePersona(const aiProfile& profile)
@@ -71,7 +104,8 @@ PersonaIdentity DescribePersona(const aiProfile& profile)
     PersonaIdentity persona;
     persona.name = profile.displayName.empty() ? std::string("the companion") : profile.displayName;
     persona.age = profile.age;
-    persona.presentsAsChild = profile.bPresentsAsChild || DescribesAChild(profile.description + "\n" + profile.systemPrompt);
+    persona.presentsAsChild = profile.bPresentsAsChild ||
+        AssessChildPresentation(profile.description + "\n" + profile.systemPrompt).presentsAsChild;
     persona.reviewerAllowances = profile.reviewerAllowances;
     return persona;
 }
