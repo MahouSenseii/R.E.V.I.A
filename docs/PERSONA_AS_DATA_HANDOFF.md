@@ -93,6 +93,17 @@ New tests: `ReviaPersonaIdentityTests`, `ReviaChosenMemoryTests`, `ReviaDecision
    storage test run on Linux, and `Private/Windows`, the SAPI fallback voice and the
    PowerShell setup scripts are Windows-only.
 
+## Reported by the owner after the first run
+
+- **Panels open as separate windows.** By design today; the owner wants them docked in
+  the main window. See [Docked panels: specification](DOCKED_PANELS_SPEC.md).
+- **The Revia Bright voice was not used.** Not a code fault: the folder the app ran from
+  had no `ThirdParty/QwenTTS`, so the voice service could not start and speech fell back
+  to Windows SAPI. `Tools/InstallQwenTTS.ps1` installs it; `ThirdParty/whisper` and the
+  memory reranker were missing from that folder too.
+- **A desktop profile save erased `reviewerAllowances`,** and would have erased `age`.
+  Fixed in `51e374b`: those fields are only ever written by a save, never cleared.
+
 ## Building and testing
 
 ```powershell
