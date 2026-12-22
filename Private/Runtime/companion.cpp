@@ -1,4 +1,5 @@
 #include "Runtime/companion.h"
+#include "Audit/contentDigest.h"
 #include "Identity/identityStore.h"
 #include "Core/configManager.h"
 #include <nlohmann/json.hpp>
@@ -92,6 +93,7 @@ bool AtomicJson(const std::filesystem::path& path, const json& data, std::string
     }
 }
 
+#ifdef _WIN32
 class Digest
 {
   public:
@@ -141,6 +143,31 @@ class Digest
     BCRYPT_ALG_HANDLE algorithm = nullptr;
     BCRYPT_HASH_HANDLE hash = nullptr;
 };
+#else
+// The same SHA-256 over the same bytes, through the audit's portable implementation. It needs
+// them all at once, which the small files of a companion's data allow.
+class Digest
+{
+  public:
+    void Add(const void* bytes, const std::size_t size)
+    {
+        content.append(static_cast<const char*>(bytes), size);
+    }
+    void Text(const std::string& value)
+    {
+        const auto size = static_cast<std::uint64_t>(value.size());
+        Add(&size, sizeof(size));
+        Add(value.data(), value.size());
+    }
+    std::string Finish()
+    {
+        return audit::ContentDigest(content);
+    }
+
+  private:
+    std::string content;
+};
+#endif
 
 std::string FileDigest(const std::filesystem::path& path)
 {
@@ -514,8 +541,13 @@ bool CompanionRegistry::Create(std::string name, std::string profile, CompanionD
     try
     {
         std::array<unsigned char, 16> random{};
+#ifdef _WIN32
         if (BCryptGenRandom(nullptr, random.data(), random.size(), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
             throw std::runtime_error("A companion ID could not be created.");
+#else
+        std::random_device source;
+        std::generate(random.begin(), random.end(), [&source] { return static_cast<unsigned char>(source() & 0xFFU); });
+#endif
         std::ostringstream id;
         id << "c-";
         for (const auto byte : random)
