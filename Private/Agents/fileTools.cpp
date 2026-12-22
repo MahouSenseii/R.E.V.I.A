@@ -363,7 +363,7 @@ ToolExecution FileSearch::FindByName(const std::string& name, const std::string&
         return ToolExecution::Fail("Say what the file's name contains, or give a pattern such as *.pdf.");
     std::vector<Entry> found;
     // What to show when no name fits: the names that come closest, or else the newest files.
-    std::vector<std::pair<std::size_t, Entry>> near;
+    std::vector<std::pair<std::size_t, Entry>> closest;
     const std::vector<std::string> stems = Stems(name);
     std::string note;
     std::string error;
@@ -373,22 +373,22 @@ ToolExecution FileSearch::FindByName(const std::string& name, const std::string&
         if (FileNameMatches(file, name))
             found.push_back(entry);
         else if (found.empty())
-            near.emplace_back(Hits(PathText(entry.path), stems), entry);
+            closest.emplace_back(Hits(PathText(entry.path), stems), entry);
         return true;
     }, note, error);
     if (!walked)
         return ToolExecution::Fail(error);
     std::sort(found.begin(), found.end(), [](const Entry& left, const Entry& right) { return left.modified > right.modified; });
     std::string content;
-    if (found.empty() && !near.empty())
+    if (found.empty() && !closest.empty())
     {
-        std::sort(near.begin(), near.end(), [](const auto& left, const auto& right)
+        std::sort(closest.begin(), closest.end(), [](const auto& left, const auto& right)
         { return left.first != right.first ? left.first > right.first : left.second.modified > right.second.modified; });
-        const std::size_t best = near.front().first;
+        const std::size_t best = closest.front().first;
         constexpr std::size_t MaximumNear = 12;
         content = best > 0 ? "No file has exactly that in its name. The closest:\n" : "No file here has a name like that. The newest files here:\n";
-        for (std::size_t index = 0; index < near.size() && index < MaximumNear && near[index].first == best; ++index)
-            content += actions::PathToUtf8(near[index].second.path) + " (" + Size(near[index].second.bytes) + ")\n";
+        for (std::size_t index = 0; index < closest.size() && index < MaximumNear && closest[index].first == best; ++index)
+            content += actions::PathToUtf8(closest[index].second.path) + " (" + Size(closest[index].second.bytes) + ")\n";
         if (!note.empty())
             content += "\n[" + note + "]";
         return ToolExecution::Ok(std::move(content));
@@ -445,12 +445,12 @@ ToolExecution FileSearch::FindByContent(const std::string& text, const std::stri
     // every word of it in some form.
     const std::vector<std::string> stems = Stems(text);
     constexpr std::size_t MaximumNear = 12;
-    std::vector<std::string> near;
+    std::vector<std::string> closest;
     const bool walked = Walk(folder, context, [&](const Entry& entry)
     {
         std::filesystem::path canonical;
-        if (!stems.empty() && near.size() < MaximumNear && Hits(PathText(entry.path), stems) == stems.size())
-            near.push_back(actions::PathToUtf8(entry.path) + " (its name)");
+        if (!stems.empty() && closest.size() < MaximumNear && Hits(PathText(entry.path), stems) == stems.size())
+            closest.push_back(actions::PathToUtf8(entry.path) + " (its name)");
         if (entry.bytes == 0 || entry.bytes > limits.maxFileBytes || !Allows(actions::ActionType::ReadTextFile, entry.path, canonical))
             return true;
         if (++read > limits.maxFilesRead)
@@ -475,14 +475,14 @@ ToolExecution FileSearch::FindByContent(const std::string& text, const std::stri
         std::size_t at = lowered.find(wanted);
         if (at == std::string::npos)
         {
-            if (stems.empty() || near.size() >= MaximumNear || Hits(lowered, stems) != stems.size())
+            if (stems.empty() || closest.size() >= MaximumNear || Hits(lowered, stems) != stems.size())
                 return true;
             std::istringstream lines(body);
             std::string one;
-            for (std::size_t number = 1; near.size() < MaximumNear && std::getline(lines, one); ++number)
+            for (std::size_t number = 1; closest.size() < MaximumNear && std::getline(lines, one); ++number)
             {
                 if (Hits(Lower(one), stems) == stems.size())
-                    near.push_back(actions::PathToUtf8(entry.path) + ":" + std::to_string(number) + ": " +
+                    closest.push_back(actions::PathToUtf8(entry.path) + ":" + std::to_string(number) + ": " +
                                    utf8::Prefix(utf8::Sanitize(Trimmed(one)), MaximumLineBytes));
             }
             return true;
@@ -508,10 +508,10 @@ ToolExecution FileSearch::FindByContent(const std::string& text, const std::stri
     }, note, error);
     if (!walked)
         return ToolExecution::Fail(error);
-    if (content.empty() && !near.empty())
+    if (content.empty() && !closest.empty())
     {
         content = "Nothing holds exactly that. The closest:\n";
-        for (const auto& line : near)
+        for (const auto& line : closest)
             content += line + "\n";
     }
     else if (content.empty())

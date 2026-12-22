@@ -105,7 +105,7 @@ std::string ToolUseReplyNote(const ToolRegistry& offered, const bool agentsReque
     note += " Your own knowledge does not hold these, so call the tool before you answer:";
     if (has("search_files") || has("find_files"))
         note += "\n- The person's own notes, lists, plans and documents are files. Look with find_files or search_files, then read_file, "
-                "before you say you do not have or cannot see something.";
+                "before you say you do not have or cannot see something. Do not ask where a file is: search for it.";
     else if (has("read_file") || has("list_dir"))
         note += "\n- The person's own notes and documents are files. Look with list_dir and read_file before you say you cannot see them.";
     if (has("search_memory"))
