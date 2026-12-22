@@ -1,11 +1,13 @@
 param(
-    [ValidateSet('Install', 'Compare', 'Use', 'Undo')]
+    [ValidateSet('Install', 'Compare', 'All', 'Use', 'Undo')]
     [string]$Mode = 'Install',
     [int]$Repeat = 1,
     [int]$ContextSize = 32768,
     [string]$Device = 'CUDA0',
     [int]$FitTargetMiB = 2048,
-    [string]$Bench
+    [string]$Bench,
+    [string]$Root,
+    [string]$Store
 )
 
 # Tries Qwen4-35B-A3B as Main without disturbing what is installed.
@@ -14,21 +16,26 @@ param(
 #   Compare   runs the current Main model and Qwen4 one after the other, and prints how long
 #             each takes to start answering, how fast it writes, and how many of the tasks in
 #             ReviaAgentToolLive it gets right. Close Revia first: both need the GPU.
+#   All       Install, then waits for Revia and Unreal to be closed, then Compare.
 #   Use       points Main at Qwen4. Only five settings change.
 #   Undo      puts those five settings back.
+#
+# The download goes to -Store, %LOCALAPPDATA%\Revia unless given: a repository kept in OneDrive
+# would otherwise start uploading 36 GB. -Root is the Revia folder, if this script is not in it.
 #
 # The model has 35 billion weights and uses about 3 billion for each token, so most of it can
 # stay in system memory. It needs about 32 GB free. The current llama.cpp cannot load it,
 # which is why a second copy is installed beside the first instead of replacing it.
 
 $ErrorActionPreference = 'Stop'
-$repoRoot = Split-Path -Parent $PSScriptRoot
+$repoRoot = if ($Root) { (Resolve-Path -LiteralPath $Root).ProviderPath } else { Split-Path -Parent $PSScriptRoot }
+if (-not $Store) { $Store = Join-Path $env:LOCALAPPDATA 'Revia' }
 . (Join-Path $PSScriptRoot 'ReviaAcceleration.ps1')
 
 $version = 'b13604'
-$serverFolder = "ThirdParty/llama.cpp-$version"
-$server = Join-Path $repoRoot "$serverFolder/llama-server.exe"
-$models = Join-Path $repoRoot 'Models'
+$serverFolder = Join-Path $Store "llama.cpp-$version"
+$server = Join-Path $serverFolder 'llama-server.exe'
+$models = Join-Path $Store 'Models'
 $settingsPath = Join-Path $repoRoot 'Config/settings.json'
 $trialFolder = Join-Path $repoRoot 'RuntimeData/Qwen4Trial'
 $undoPath = Join-Path $trialFolder 'settings-before.json'
@@ -53,6 +60,15 @@ $parts = @(
 $changed = @('modelName', 'modelPath', 'serverExecutable', 'startupTimeoutSeconds', 'expertCache')
 
 function Get-Settings { Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json }
+
+function Resolve-FromRoot([string]$path) {
+    if ([IO.Path]::IsPathRooted($path)) { return $path }
+    return Join-Path $repoRoot $path
+}
+
+function Get-Busy {
+    @(Get-Process -Name 'llama-server', 'UnrealEditor' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name -Unique)
+}
 
 function Assert-Installed {
     if (-not (Test-Path -LiteralPath $server -PathType Leaf)) { throw 'Run this with -Mode Install first.' }
@@ -94,6 +110,7 @@ function Install-Server {
 }
 
 function Install-Weights {
+    New-Item -ItemType Directory -Path $models -Force | Out-Null
     $missing = 0
     foreach ($part in $parts) {
         $file = Join-Path $models $part.Name
@@ -207,32 +224,54 @@ function Measure-Model([string]$label, [string]$executable, [string]$model, [str
     }
 }
 
+function Compare-Models {
+    Assert-Installed
+    New-Item -ItemType Directory -Path $trialFolder -Force | Out-Null
+    $busy = Get-Busy
+    if ($busy) { throw "$($busy -join ' and ') is running. Close it first, so both models get the same free GPU memory." }
+    $benchPath = Find-Bench
+    if (-not $benchPath) { Write-Warning 'ReviaAgentToolLive.exe was not found, so only speed is compared. Build that target to compare tasks too.' }
+    $llm = (Get-Settings).llm
+    $qwen4 = Join-Path $models $parts[0].Name
+    $results = @()
+    $current = Resolve-FromRoot $llm.modelPath
+    if ([IO.Path]::GetFullPath($current) -ne [IO.Path]::GetFullPath($qwen4)) {
+        $results += Measure-Model 'current' (Resolve-FromRoot $llm.serverExecutable) $current @('--load-mode', 'mmap') $benchPath
+        # Saved as it goes, so a failure in the second model does not lose the first.
+        Save-ReviaJsonFile -Path (Join-Path $trialFolder 'results.json') -Value $results
+    }
+    $results += Measure-Model 'qwen4' $server $qwen4 @('--moe-cache-fit') $benchPath
+    Save-ReviaJsonFile -Path (Join-Path $trialFolder 'results.json') -Value $results
+    $results | Format-List | Out-Host
+    Write-Host 'The wait is the time before her first word. "New chat" reads everything; "next message" is the usual case.'
+    Write-Host 'To switch, run this with -Mode Use. Results are in RuntimeData\Qwen4Trial.'
+}
+
 switch ($Mode) {
     'Install' {
         Install-Server
         Install-Weights
-        Write-Host "`nReady. Close Revia, then run this with -Mode Compare."
+        Write-Host "`nReady. Close Revia and Unreal, then run this with -Mode Compare."
     }
-    'Compare' {
-        Assert-Installed
+    'Compare' { Compare-Models }
+    'All' {
         New-Item -ItemType Directory -Path $trialFolder -Force | Out-Null
-        if (Get-Process -Name 'llama-server' -ErrorAction SilentlyContinue) {
-            throw 'A llama.cpp server is running. Close Revia first, so both models get the same free GPU memory.'
+        Start-Transcript -LiteralPath (Join-Path $trialFolder 'run.log') -Force | Out-Null
+        try {
+            Install-Server
+            Install-Weights
+            while ($busy = Get-Busy) {
+                Write-Host "Waiting for $($busy -join ' and ') to be closed. The comparison starts by itself after that."
+                Start-Sleep -Seconds 30
+            }
+            Compare-Models
+            Write-Host 'FINISHED'
         }
-        $benchPath = Find-Bench
-        if (-not $benchPath) { Write-Warning 'ReviaAgentToolLive.exe was not found, so only speed is compared. Build that target to compare tasks too.' }
-        $llm = (Get-Settings).llm
-        $qwen4 = Join-Path $models $parts[0].Name
-        $results = @()
-        $current = Join-Path $repoRoot $llm.modelPath
-        if ([IO.Path]::GetFullPath($current) -ne [IO.Path]::GetFullPath($qwen4)) {
-            $results += Measure-Model 'current' (Join-Path $repoRoot $llm.serverExecutable) $current @('--load-mode', 'mmap') $benchPath
+        catch {
+            Write-Host "STOPPED: $_"
+            throw
         }
-        $results += Measure-Model 'qwen4' $server $qwen4 @('--moe-cache-fit') $benchPath
-        Save-ReviaJsonFile -Path (Join-Path $trialFolder 'results.json') -Value $results
-        $results | Format-List | Out-Host
-        Write-Host 'The wait is the time before her first word. "New chat" reads everything; "next message" is the usual case.'
-        Write-Host 'To switch, run this with -Mode Use. Results are in RuntimeData\Qwen4Trial.'
+        finally { Stop-Transcript | Out-Null }
     }
     'Use' {
         Assert-Installed
@@ -248,8 +287,8 @@ switch ($Mode) {
         }
         New-Item -ItemType Directory -Path $trialFolder -Force | Out-Null
         Save-ReviaJsonFile -Path $undoPath -Value $before
-        $after = @{ modelName = $parts[0].Name; modelPath = "Models/$($parts[0].Name)"
-            serverExecutable = "$serverFolder/llama-server.exe"; startupTimeoutSeconds = 300; expertCache = $true }
+        $after = @{ modelName = $parts[0].Name; modelPath = (Join-Path $models $parts[0].Name).Replace('\', '/')
+            serverExecutable = $server.Replace('\', '/'); startupTimeoutSeconds = 300; expertCache = $true }
         foreach ($name in $changed) { $settings.llm | Add-Member -NotePropertyName $name -NotePropertyValue $after[$name] -Force }
         Save-ReviaJsonFile -Path $settingsPath -Value $settings -Depth 32
         Write-Host 'Main will use Qwen4 when Revia next starts. To go back, run this with -Mode Undo.'

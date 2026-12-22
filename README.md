@@ -519,11 +519,11 @@ Turn logs and the router still name the old models ("Qwen3-VL 8B") in a few plac
 
 #### Trying Qwen4-35B-A3B
 
-Qwen4-35B-A3B has 35 billion weights but uses about 3 billion for each token, so most of it can stay in system memory while the GPU keeps the parts used most. **Nobody has run it in Revia yet.** It needs about 36 GB of disk, about 32 GB of free RAM, and a newer llama.cpp than the pinned one, which the script installs in a folder of its own.
+Qwen4-35B-A3B has 35 billion weights but uses about 3 billion for each token, so most of it can stay in system memory while the GPU keeps the parts used most. **Nobody has run it in Revia yet.** It needs about 36 GB of disk, about 32 GB of free RAM, and a newer llama.cpp than the pinned one, which the script installs in a folder of its own. Both go to `%LOCALAPPDATA%\Revia`, outside the repository, so OneDrive does not upload them.
 
 ```powershell
 .\Tools\TryQwen4.ps1 -Mode Install    # downloads, checks every hash, changes no settings
-.\Tools\TryQwen4.ps1 -Mode Compare    # close Revia first: speed and real tasks, current Main against Qwen4
+.\Tools\TryQwen4.ps1 -Mode Compare    # close Revia and Unreal first: speed and real tasks, current Main against Qwen4
 .\Tools\TryQwen4.ps1 -Mode Use        # switch Main to it
 .\Tools\TryQwen4.ps1 -Mode Undo       # switch back
 ```
