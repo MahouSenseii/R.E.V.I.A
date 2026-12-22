@@ -334,4 +334,29 @@ ToolExecution AddChatReminder(
     return ToolExecution::Ok(std::move(confirmation));
 }
 
+ToolExecution ListChatReminders(const planning::ReminderBook& book, const planning::WallClock::time_point now)
+{
+    const auto pending = book.Pending();
+    if (pending.empty())
+        return ToolExecution::Ok("No reminders are waiting.");
+    std::string content;
+    for (std::size_t index = 0; index < pending.size(); ++index)
+    {
+        const auto& request = pending[index].request;
+        content += std::to_string(index + 1) + ". " + planning::Label(request) + ", due " + planning::DescribeWhen(request.due, now) + "\n";
+    }
+    return ToolExecution::Ok(std::move(content));
+}
+
+ToolExecution CancelChatReminder(planning::ReminderBook& book, const int number)
+{
+    if (number < 1)
+        return ToolExecution::Fail("Reminders are numbered from 1.");
+    std::string error;
+    const auto cancelled = book.Cancel(static_cast<std::size_t>(number), &error);
+    if (!cancelled)
+        return ToolExecution::Fail(error.empty() ? "There is no reminder with that number. Call list_reminders to see them." : error);
+    return ToolExecution::Ok("Cancelled: " + planning::Label(cancelled->request) + ".");
+}
+
 } // namespace revia::agents

@@ -19,6 +19,7 @@
 #include "Attachments/videoSelection.h"
 #include "Attachments/videoCoverage.h"
 #include "Agents/chatTools.h"
+#include "Agents/fileTools.h"
 #include "Core/taskContract.h"
 #include "Browser/browserSession.h"
 #include "Policy/capabilityProjection.h"
@@ -437,6 +438,16 @@ ReviaSession::ReviaSession(CompanionPaths paths, std::shared_ptr<policy::Compani
                     return agents::ToolExecution::Fail("The turn ended before the reminder was set.");
                 return agents::AddChatReminder(reminders, text, when, planning::WallClock::now());
             };
+            grant.remindersPending = !reminders.Pending().empty();
+            grant.contextTokens = settings.llm.contextSize;
+            grant.executors.listReminders = [this](const agents::ToolCallContext&)
+            { return agents::ListChatReminders(reminders, planning::WallClock::now()); };
+            grant.executors.cancelReminder = [this](const int number, const agents::ToolCallContext& call)
+            {
+                if (!call.Admitted())
+                    return agents::ToolExecution::Fail("The turn ended before the reminder was cancelled.");
+                return agents::CancelChatReminder(reminders, number);
+            };
             // Passages go to the main model, so only when it runs on this computer, as
             // attachments themselves do.
             if (attachments::AttachmentLibrary* library = AttachmentsIfPresent();
@@ -495,6 +506,36 @@ ReviaSession::ReviaSession(CompanionPaths paths, std::shared_ptr<policy::Compani
             };
             grant.executors.readFile = fileTool(actions::ActionType::ReadTextFile);
             grant.executors.listDirectory = fileTool(actions::ActionType::ListDirectory);
+            const auto prepareAction = [this, origin, stopToken](actions::ActionRequest& request)
+            {
+                request.taskContract = BuildActionTaskContract(request, origin, stopToken);
+                return request.taskContract != nullptr;
+            };
+            agents::FileSearchLimits searchLimits;
+            searchLimits.maxFileBytes = std::min<std::uintmax_t>(searchLimits.maxFileBytes, capabilities.maxReadBytes);
+            const auto fileSearch = std::make_shared<agents::FileSearch>(*port, capabilities.approvedRoots, prepareAction, searchLimits);
+            grant.executors.findFiles = [fileSearch](const std::string& name, const std::string& folder, const agents::ToolCallContext& call)
+            { return fileSearch->FindByName(name, folder, call); };
+            grant.executors.searchFiles = [fileSearch](const std::string& text, const std::string& folder, const agents::ToolCallContext& call)
+            { return fileSearch->FindByContent(text, folder, call); };
+            // Offered only when there is someone to ask: a write needs approval unless the
+            // owner's own policy already allows it.
+            grant.fileWritesAvailable = handler != nullptr;
+            grant.executors.createFile = [port, prepareAction, roots = capabilities.approvedRoots](
+                                             const std::string& path, const std::string& content, const agents::ToolCallContext& call)
+            {
+                std::string error;
+                auto request = agents::NewTextFileRequest(path, content, roots, error);
+                if (!error.empty())
+                    return agents::ToolExecution::Fail(error);
+                const std::string place = actions::PathToUtf8(request.source);
+                if (!prepareAction(request))
+                    return agents::ToolExecution::Fail("The turn's task contract is no longer current.");
+                auto outcome = agents::RunChatAction(*port, std::move(request), call);
+                if (outcome.succeeded)
+                    outcome.content = "Saved to " + place + ".";
+                return outcome;
+            };
             // The guest code tools: offered only with the guest permission and a ready VM whose
             // worker advertised its sandbox. Code never runs on this computer; each tool is a
             // typed guest action through the same port, policy, confirmation and audit.

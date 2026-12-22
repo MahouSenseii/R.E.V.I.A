@@ -1696,6 +1696,10 @@ SessionResult ConversationRuntime::Generate(const std::string& policyInput, cons
         permissions.documentsAvailable = grant.documentsAvailable;
         permissions.approvedRoots = grant.approvedRoots;
         permissions.remindersAvailable = grant.remindersAvailable && agents::RequestsReminderEffect(policyInput);
+        permissions.remindersPending = grant.remindersPending;
+        permissions.fileWritesAvailable = grant.fileWritesAvailable;
+        const agents::ToolLoopLimits toolLimits = agents::ToolLoopLimitsFor(grant.contextTokens);
+        permissions.resultBytes = toolLimits.maxResultBytes;
         permissions.imageGenerationEnabled = grant.imageGenerationEnabled && !turnPolicy.imageReferenceTurn;
         permissions.sandbox = grant.sandbox;
         // Delegation is read from the person's own words, never from a classifier call:
@@ -1875,7 +1879,7 @@ SessionResult ConversationRuntime::Generate(const std::string& policyInput, cons
         }
         if (!registry.Empty())
         {
-            toolLoop.emplace(std::move(registry));
+            toolLoop.emplace(std::move(registry), toolLimits);
             // A file or folder the person named, where she may read, is read before she
             // answers instead of being left for the model to decide to look. Not when they
             // asked for her agents: the file is then theirs to read.
@@ -2313,6 +2317,14 @@ SessionResult ConversationRuntime::Generate(const std::string& policyInput, cons
         else if (!factualImageInspection && earlierSpeakerWithheld.load() && !turnPolicy.publicAudience)
             replyNote += "\n\nEarlier in this chat you were talking with someone else. What they said is private to them and is not "
                          "shown to you here; if asked about it, say so plainly instead of guessing or inventing it.";
+        // Told only beside a retrieved memory, she otherwise had no date at all: "what day is
+        // it" was a guess, and so was every "tomorrow" or "this week" she put in a tool call.
+        // Last in the newest message, so it costs the prompt cache nothing.
+        if (!factualImageInspection && !turnPolicy.publicAudience)
+        {
+            if (const std::string moment = memory::DescribeNow(memory::CurrentEpoch()); !moment.empty())
+                replyNote += "\n\nIt is now " + moment + ", this computer's local time. Use it when it matters; do not announce it.";
+        }
         plainReplyNote = replyNote;
         arithmeticGrounded = !arithmetic.empty();
         if (toolLoop)

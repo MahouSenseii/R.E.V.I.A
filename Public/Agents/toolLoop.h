@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -29,7 +30,14 @@ struct ToolLoopLimits
     // Each result, and all results of the turn together, as the model will read them.
     std::size_t maxResultBytes = 4000;
     std::size_t maxTranscriptBytes = 12000;
+    // Steps in a row that ran nothing new (repeats, refused or malformed calls) before the
+    // model is asked to answer with what it has.
+    std::size_t maxStalledSteps = 2;
 };
+
+// Room for results that suits a model's context. The defaults were sized for 8K; a 32K model
+// was being shown the first 4,000 bytes of a file it had space to read properly.
+[[nodiscard]] ToolLoopLimits ToolLoopLimitsFor(int contextTokens);
 
 // One line for the chat's activity view: "Searching the web for X", then its outcome.
 struct ToolActivity
@@ -103,8 +111,18 @@ class ToolLoop
     [[nodiscard]] static std::string FormatResult(const std::string& tool, const ToolExecution& execution, std::size_t maximumBytes);
 
   private:
+    // What one turn has used and already learned.
+    struct TurnState
+    {
+        std::size_t transcriptBytes = 0;
+        std::size_t executed = 0;
+        std::size_t ranThisStep = 0;
+        // Calls that succeeded, by tool and arguments.
+        std::set<std::string> answered;
+    };
     [[nodiscard]] std::vector<llm::ToolResult> Execute(
-        const std::vector<llm::ToolCall>& calls, const ToolCallContext& context, std::size_t& transcriptBytes, std::size_t& executed) const;
+        const std::vector<llm::ToolCall>& calls, const ToolCallContext& context, TurnState& state) const;
+    [[nodiscard]] std::string ToolNames() const;
 
     ToolRegistry registry;
     ToolLoopLimits limits;

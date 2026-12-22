@@ -74,4 +74,8 @@ struct ChatActionPort
 [[nodiscard]] ToolExecution AddChatReminder(
     planning::ReminderBook& book, const std::string& text, const std::string& when, planning::WallClock::time_point now);
 
+// The waiting reminders, numbered as /reminders numbers them, and the removal of one.
+[[nodiscard]] ToolExecution ListChatReminders(const planning::ReminderBook& book, planning::WallClock::time_point now);
+[[nodiscard]] ToolExecution CancelChatReminder(planning::ReminderBook& book, int number);
+
 } // namespace revia::agents

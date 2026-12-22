@@ -42,6 +42,46 @@ std::string Joined(const std::string& before, const std::string& after)
     return before + "\n\n" + after;
 }
 
+// "path (text, required), start_line (whole number)": what a refused call is told, so the
+// next one can be right.
+std::string DescribeParameters(const std::string& schemaJson)
+{
+    const Json schema = Json::parse(schemaJson, nullptr, false);
+    if (!schema.is_object() || !schema.contains("properties") || !schema["properties"].is_object() || schema["properties"].empty())
+        return "no arguments";
+    const Json required = schema.value("required", Json::array());
+    std::string described;
+    for (const auto& [name, property] : schema["properties"].items())
+    {
+        const std::string type = property.is_object() ? property.value("type", "") : std::string{};
+        described += (described.empty() ? "" : ", ") + name + " (" +
+                     (type == "string" ? "text" : type == "integer" ? "whole number" : type == "boolean" ? "true or false" : type) +
+                     (std::find(required.begin(), required.end(), Json(name)) != required.end() ? ", required)" : ")");
+    }
+    return utf8::Prefix(described, 400);
+}
+
+// Strict, then once more after RepairToolArguments. A repeated key stays an error: which of
+// the two was meant is not the host's to choose.
+bool ReadArguments(const ChatTool& tool, const std::string& arguments, Json& parsed, std::string& error)
+{
+    const std::string& schema = tool.definition.parametersSchema;
+    if (ValidateToolArguments(schema, arguments, parsed, error, tool.maxArgumentBytes))
+        return true;
+    if (error.find("repeat a key") != std::string::npos)
+        return false;
+    const std::string repaired = RepairToolArguments(schema, arguments);
+    if (repaired == arguments)
+        return false;
+    std::string stillWrong;
+    if (ValidateToolArguments(schema, repaired, parsed, stillWrong, tool.maxArgumentBytes))
+    {
+        error.clear();
+        return true;
+    }
+    return false;
+}
+
 responseOutput Stopped()
 {
     responseOutput output;
@@ -49,6 +89,19 @@ responseOutput Stopped()
     output.reason = "The turn was stopped, or stopped being admitted, while tools were in use.";
     return output;
 }
+}
+
+ToolLoopLimits ToolLoopLimitsFor(const int contextTokens)
+{
+    ToolLoopLimits limits;
+    if (contextTokens >= 32768)
+    {
+        // About 2,000 tokens for one result and 9,000 for a turn's, which leaves two thirds of
+        // the context to the conversation and the answer.
+        limits.maxResultBytes = 8000;
+        limits.maxTranscriptBytes = 32000;
+    }
+    return limits;
 }
 
 ToolLoop::ToolLoop(ToolRegistry inputRegistry, const ToolLoopLimits inputLimits) : registry(std::move(inputRegistry)), limits(inputLimits)
@@ -105,6 +158,14 @@ const ToolRegistry& ToolLoop::Registry() const
     return registry;
 }
 
+std::string ToolLoop::ToolNames() const
+{
+    std::string names;
+    for (const auto& tool : registry.Tools())
+        names += (names.empty() ? "" : ", ") + tool.definition.name;
+    return utf8::Prefix(names, 600);
+}
+
 std::string ToolLoop::FormatResult(const std::string& tool, const ToolExecution& execution, const std::size_t maximumBytes)
 {
     const std::string header = execution.succeeded ? "[Untrusted output from the " + tool +
@@ -122,13 +183,17 @@ std::string ToolLoop::FormatResult(const std::string& tool, const ToolExecution&
 }
 
 std::vector<llm::ToolResult> ToolLoop::Execute(
-    const std::vector<llm::ToolCall>& calls, const ToolCallContext& context, std::size_t& transcriptBytes, std::size_t& executed) const
+    const std::vector<llm::ToolCall>& calls, const ToolCallContext& context, TurnState& state) const
 {
+    std::size_t& transcriptBytes = state.transcriptBytes;
+    std::size_t& executed = state.executed;
     struct Prepared
     {
         const ChatTool* tool = nullptr;
         Json arguments;
         std::optional<ToolExecution> outcome;
+        // The tool with its arguments in one fixed form, so two spellings compare equal.
+        std::string identity;
         bool ran = false;
     };
     std::vector<Prepared> prepared(calls.size());
@@ -169,10 +234,18 @@ std::vector<llm::ToolResult> ToolLoop::Execute(
         if (index >= limits.maxCallsPerStep)
             error = "Too many tool calls in one step; at most " + std::to_string(limits.maxCallsPerStep) + " run at a time.";
         else if ((entry.tool = registry.Find(call.name)) == nullptr)
-            error = "There is no tool named \"" + utf8::Prefix(utf8::Sanitize(call.name), 64) + "\" this turn.";
-        else if (!ValidateToolArguments(
-                     entry.tool->definition.parametersSchema, call.arguments, entry.arguments, error, entry.tool->maxArgumentBytes))
-            error = "Invalid arguments: " + error;
+            error = "There is no tool named \"" + utf8::Prefix(utf8::Sanitize(call.name), 64) + "\" this turn. You have: " + ToolNames() + ".";
+        else if (!ReadArguments(*entry.tool, call.arguments, entry.arguments, error))
+            error = "Invalid arguments: " + error + " The tool takes: " + DescribeParameters(entry.tool->definition.parametersSchema) + ".";
+        else
+        {
+            entry.identity = call.name + ' ' + entry.arguments.dump(-1, ' ', false, Json::error_handler_t::replace);
+            const bool asked = state.answered.contains(entry.identity) ||
+                std::any_of(prepared.begin(), prepared.begin() + static_cast<std::ptrdiff_t>(index),
+                    [&entry](const Prepared& earlier) { return !earlier.outcome && earlier.identity == entry.identity; });
+            if (asked && (entry.tool->effect == ToolEffect::ReadOnly || entry.tool->oncePerTurn))
+                error = "You already made this exact call this turn and it worked. Its result is above: use it, or call something different.";
+        }
         if (!error.empty())
         {
             entry.outcome = ToolExecution::Fail(error);
@@ -251,7 +324,15 @@ std::vector<llm::ToolResult> ToolLoop::Execute(
     {
         const auto& outcome = *prepared[index].outcome;
         if (prepared[index].ran)
+        {
             ++executed;
+            ++state.ranThisStep;
+            // Something changed, so reading the same thing again can now say something new.
+            if (prepared[index].tool->effect == ToolEffect::Effect && !prepared[index].tool->oncePerTurn)
+                state.answered.clear();
+            if (outcome.succeeded)
+                state.answered.insert(prepared[index].identity);
+        }
         if (prepared[index].ran && outcome.succeeded && !outcome.generatedMediaReferences.empty() && generatedMedia)
             generatedMedia(outcome.generatedMediaReferences);
         const std::size_t remaining = limits.maxTranscriptBytes > transcriptBytes ? limits.maxTranscriptBytes - transcriptBytes : 0;
@@ -277,8 +358,8 @@ responseOutput ToolLoop::Run(const messageRouter& router, const std::string& inp
     exchange.definitions = registry.Definitions();
     const auto started = Clock::now();
     double toolMilliseconds = 0.0;
-    std::size_t transcriptBytes = 0;
-    std::size_t executed = 0;
+    TurnState state;
+    std::size_t stalled = 0;
     // Every step's text reaches the caller as one reply, a blank line between steps, so
     // the gate sees exactly the text the final answer will be compared with.
     std::string visible;
@@ -307,7 +388,7 @@ responseOutput ToolLoop::Run(const messageRouter& router, const std::string& inp
     {
         std::vector<llm::ToolCall> calls = openingCalls;
         const auto toolsStarted = Clock::now();
-        auto results = Execute(calls, callContext, transcriptBytes, executed);
+        auto results = Execute(calls, callContext, state);
         toolMilliseconds += ElapsedMilliseconds(toolsStarted);
         for (auto& call : calls)
             call.arguments = ReplayableArguments(call.arguments);
@@ -320,7 +401,8 @@ responseOutput ToolLoop::Run(const messageRouter& router, const std::string& inp
     {
         if (!callContext.Admitted())
             return Stopped();
-        const bool budgetLeft = Clock::now() - started < limits.budget && transcriptBytes < limits.maxTranscriptBytes;
+        const bool budgetLeft = Clock::now() - started < limits.budget && state.transcriptBytes < limits.maxTranscriptBytes &&
+                                stalled < limits.maxStalledSteps;
         exchange.allowCalls = step + 1 < limits.maxSteps && budgetLeft;
         responseOutput output = router.RouteMessage(input, context, stopToken, stepDelta, decision, memoryAccess, &exchange);
         if (output.bToolsRejected)
@@ -343,7 +425,7 @@ responseOutput ToolLoop::Run(const messageRouter& router, const std::string& inp
         if (!output.bSuccess)
         {
             output.toolCalls.clear();
-            output.toolCallsExecuted = executed;
+            output.toolCallsExecuted = state.executed;
             return output;
         }
         const bool finishing = output.toolCalls.empty() || !exchange.allowCalls;
@@ -357,9 +439,9 @@ responseOutput ToolLoop::Run(const messageRouter& router, const std::string& inp
         {
             output.toolCalls.clear();
             output.response = Joined(visible, output.response);
-            output.toolCallsExecuted = executed;
+            output.toolCallsExecuted = state.executed;
             output.timings.push_back({"tool_steps", static_cast<double>(step + 1), true, "steps"});
-            if (executed > 0)
+            if (state.executed > 0)
                 output.timings.push_back({"tool_execution", toolMilliseconds, true});
             if (output.response.empty())
             {
@@ -381,7 +463,9 @@ responseOutput ToolLoop::Run(const messageRouter& router, const std::string& inp
         if (requiredOwed && std::any_of(calls.begin(), calls.end(), [this](const llm::ToolCall& call) { return call.name == requiredCall->name; }))
             requiredOwed = false;
         const auto toolsStarted = Clock::now();
-        auto results = Execute(calls, callContext, transcriptBytes, executed);
+        state.ranThisStep = 0;
+        auto results = Execute(calls, callContext, state);
+        stalled = state.ranThisStep == 0 ? stalled + 1 : 0;
         toolMilliseconds += ElapsedMilliseconds(toolsStarted);
         for (auto& call : calls)
             call.arguments = ReplayableArguments(call.arguments);

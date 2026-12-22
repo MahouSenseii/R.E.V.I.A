@@ -116,6 +116,7 @@ ReviaSelfDevelopmentTests
 ReviaSemanticDuplicateAgentTests
 ReviaSemanticDuplicateTests
 ReviaSkillPackageTests
+ReviaAssistantToolsTests
 ReviaChosenMemoryTests
 ReviaDecisionJournalTests
 ReviaPersonaIdentityTests

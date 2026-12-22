@@ -1,6 +1,7 @@
 #include "Agents/toolRegistry.h"
 
 #include "Actions/actionTypes.h"
+#include "Agents/fileTools.h"
 #include "Core/utf8.h"
 #include "Evaluation/calculationVerifier.h"
 
@@ -21,6 +22,11 @@ constexpr std::size_t DescribedValueBytes = 80;
 Json StringSchema(const std::size_t minimum, const std::size_t maximum, const std::string& description)
 {
     return {{"type", "string"}, {"minLength", minimum}, {"maxLength", maximum}, {"description", description}};
+}
+
+Json IntegerSchema(const int minimum, const int maximum, const std::string& description)
+{
+    return {{"type", "integer"}, {"minimum", minimum}, {"maximum", maximum}, {"description", description}};
 }
 
 std::string ObjectSchema(Json properties, const std::vector<std::string>& required)
@@ -223,6 +229,7 @@ ChatTool RememberTool(const ToolExecutors& executors)
                          {"fact", StringSchema(8, 300, "The fact, as one sentence.")}},
             {"about", "fact"})};
     tool.effect = ToolEffect::Effect;
+    tool.oncePerTurn = true;
     tool.describe = [](const Json& arguments) { return "Remembering: " + Shown(Text(arguments, "fact")); };
     tool.execute = [remember = executors.remember](const Json& arguments, const ToolCallContext& context)
     { return remember(Text(arguments, "about"), Text(arguments, "fact"), context); };
@@ -266,34 +273,132 @@ ChatTool SearchDocumentsTool(const ToolExecutors& executors)
     return tool;
 }
 
-ChatTool FileTool(const bool listing, const ToolExecutors& executors, const std::string& roots)
+std::string NamedInFolders(const std::string& path)
+{
+    const std::filesystem::path place = actions::Utf8ToPath(path);
+    return Shown(place.has_filename() ? actions::PathToUtf8(place.filename()) : actions::PathToUtf8(place));
+}
+
+// A model that miscopies a long path was told only that it is outside every approved root,
+// and concluded it had no file access at all. Naming the folders again lets its next call
+// use one exactly.
+ToolExecution WithRoots(ToolExecution outcome, const std::string& roots)
+{
+    if (!outcome.succeeded && outcome.error.find("outside every approved root") != std::string::npos)
+        outcome.error += " The approved folders are: " + roots + ". If the person named a path inside one of them, use it "
+                         "exactly as they wrote it and try again.";
+    return outcome;
+}
+
+ChatTool ReadFileTool(const ToolExecutors& executors, const std::string& roots, const std::size_t resultBytes)
 {
     ChatTool tool;
-    tool.definition = {listing ? "list_dir" : "read_file",
-        listing
-            ? "List the files and folders in a folder. Only these approved folders and what is inside them can be listed: " + roots + "."
-            : "Read a text file. Only files inside these approved folders can be read: " + roots + ".",
-        ObjectSchema({{"path", StringSchema(1, 2048, "The absolute path.")}}, {"path"})};
+    tool.definition = {"read_file",
+        "Read a text file. Only files inside these approved folders can be read: " + roots +
+            ". A long file comes a part at a time and says how to read on. If you only know a file's name, use find_files first.",
+        ObjectSchema({{"path", StringSchema(1, 2048, "The absolute path.")},
+                         {"start_line", IntegerSchema(1, 10000000, "Optional: the line to start from, to read on in a long file.")}},
+            {"path"})};
     // Policy may ask the person before a read; prompts never overlap.
     tool.parallelSafe = false;
-    tool.describe = [listing](const Json& arguments)
+    tool.describe = [](const Json& arguments) { return "Reading " + NamedInFolders(Text(arguments, "path")); };
+    // The loop adds its untrusted-data heading to every result; the page leaves room for it.
+    const std::size_t page = resultBytes > 1000 ? resultBytes - 200 : resultBytes;
+    tool.execute = [read = executors.readFile, roots, page](const Json& arguments, const ToolCallContext& context)
     {
-        const std::filesystem::path path = actions::Utf8ToPath(Text(arguments, "path"));
-        const std::string name = path.has_filename() ? actions::PathToUtf8(path.filename()) : actions::PathToUtf8(path);
-        return (listing ? "Listing " : "Reading ") + Shown(name);
+        ToolExecution outcome = WithRoots(read(Text(arguments, "path"), context), roots);
+        if (!outcome.succeeded)
+            return outcome;
+        const std::size_t first = arguments.contains("start_line") ? arguments["start_line"].get<std::size_t>() : 1;
+        return TextPage(outcome.content, first, page);
     };
-    auto executor = listing ? executors.listDirectory : executors.readFile;
-    tool.execute = [executor, roots](const Json& arguments, const ToolCallContext& context)
-    {
-        ToolExecution outcome = executor(Text(arguments, "path"), context);
-        // A model that miscopies a long path was told only that it is outside every
-        // approved root, and concluded it had no file access at all. Naming the folders
-        // again lets its next call use one exactly.
-        if (!outcome.succeeded && outcome.error.find("outside every approved root") != std::string::npos)
-            outcome.error += " The approved folders are: " + roots + ". If the person named a path inside one of them, use it "
-                             "exactly as they wrote it and try again.";
-        return outcome;
-    };
+    return tool;
+}
+
+ChatTool ListDirectoryTool(const ToolExecutors& executors, const std::string& roots)
+{
+    ChatTool tool;
+    tool.definition = {"list_dir",
+        "List the files and folders in a folder. Only these approved folders and what is inside them can be listed: " + roots + ".",
+        ObjectSchema({{"path", StringSchema(1, 2048, "The absolute path.")}}, {"path"})};
+    tool.parallelSafe = false;
+    tool.describe = [](const Json& arguments) { return "Listing " + NamedInFolders(Text(arguments, "path")); };
+    tool.execute = [list = executors.listDirectory, roots](const Json& arguments, const ToolCallContext& context)
+    { return WithRoots(list(Text(arguments, "path"), context), roots); };
+    return tool;
+}
+
+ChatTool FindFilesTool(const ToolExecutors& executors, const std::string& roots)
+{
+    ChatTool tool;
+    tool.definition = {"find_files",
+        "Find files by name anywhere inside the approved folders, newest first. Use it when you do not know exactly where a file is.",
+        ObjectSchema({{"name", StringSchema(1, 200, "Part of the file's name, or a pattern such as *.pdf.")},
+                         {"folder", StringSchema(0, 2048, "Optional: the absolute path of the folder to look in.")}},
+            {"name"})};
+    tool.parallelSafe = false;
+    tool.describe = [](const Json& arguments) { return "Looking for files named \"" + Shown(Text(arguments, "name")) + "\""; };
+    tool.execute = [find = executors.findFiles, roots](const Json& arguments, const ToolCallContext& context)
+    { return WithRoots(find(Text(arguments, "name"), Text(arguments, "folder"), context), roots); };
+    return tool;
+}
+
+ChatTool SearchFilesTool(const ToolExecutors& executors, const std::string& roots)
+{
+    ChatTool tool;
+    tool.definition = {"search_files",
+        "Search inside the text files in the approved folders for a word or phrase. Returns the matching lines with their file and "
+        "line number.",
+        ObjectSchema({{"text", StringSchema(2, 200, "The exact word or phrase to look for; capitals do not matter.")},
+                         {"folder", StringSchema(0, 2048, "Optional: the absolute path of the folder to look in.")}},
+            {"text"})};
+    tool.parallelSafe = false;
+    tool.describe = [](const Json& arguments) { return "Searching files for \"" + Shown(Text(arguments, "text")) + "\""; };
+    tool.execute = [search = executors.searchFiles, roots](const Json& arguments, const ToolCallContext& context)
+    { return WithRoots(search(Text(arguments, "text"), Text(arguments, "folder"), context), roots); };
+    return tool;
+}
+
+ChatTool CreateFileTool(const ToolExecutors& executors, const std::string& roots)
+{
+    ChatTool tool;
+    tool.definition = {"create_file",
+        "Save a new text file when the person asks for something to be written down, saved or made into a file. The person is asked to "
+        "approve it. It never replaces a file that exists. Approved folders: " +
+            roots + ".",
+        ObjectSchema({{"path", StringSchema(1, 2048, "The new file's absolute path, or just its name, such as shopping.md.")},
+                         {"content", StringSchema(1, MaximumCreatedFileCharacters, "The whole text of the file.")}},
+            {"path", "content"})};
+    tool.effect = ToolEffect::Effect;
+    tool.oncePerTurn = true;
+    tool.maxArgumentBytes = MaximumCreatedFileCharacters * 2;
+    tool.describe = [](const Json& arguments) { return "Creating " + NamedInFolders(Text(arguments, "path")); };
+    tool.execute = [create = executors.createFile, roots](const Json& arguments, const ToolCallContext& context)
+    { return WithRoots(create(Text(arguments, "path"), Text(arguments, "content"), context), roots); };
+    return tool;
+}
+
+ChatTool ListRemindersTool(const ToolExecutors& executors)
+{
+    ChatTool tool;
+    tool.definition = {"list_reminders", "List the reminders and timers that are waiting, with when each is due.", ObjectSchema(Json::object(), {})};
+    tool.parallelSafe = true;
+    tool.describe = [](const Json&) { return std::string("Checking the reminders"); };
+    tool.execute = [list = executors.listReminders](const Json&, const ToolCallContext& context) { return list(context); };
+    return tool;
+}
+
+ChatTool CancelReminderTool(const ToolExecutors& executors)
+{
+    ChatTool tool;
+    tool.definition = {"cancel_reminder",
+        "Cancel one waiting reminder or timer when the person asks. Call list_reminders first to learn its number.",
+        ObjectSchema({{"number", IntegerSchema(1, 1000, "The reminder's number in list_reminders.")}}, {"number"})};
+    tool.effect = ToolEffect::Effect;
+    tool.oncePerTurn = true;
+    tool.describe = [](const Json& arguments) { return "Cancelling reminder " + std::to_string(arguments["number"].get<int>()); };
+    tool.execute = [cancel = executors.cancelReminder](const Json& arguments, const ToolCallContext& context)
+    { return cancel(arguments["number"].get<int>(), context); };
     return tool;
 }
 
@@ -305,6 +410,7 @@ ChatTool ReminderTool(const ToolExecutors& executors)
                          {"when", StringSchema(1, 64, "When, in plain words: 'in 10 minutes', 'at 3pm', 'tomorrow at 9am'.")}},
             {"text", "when"})};
     tool.effect = ToolEffect::Effect;
+    tool.oncePerTurn = true;
     tool.describe = [](const Json& arguments)
     { return "Setting a reminder: " + Shown(Text(arguments, "text")) + " (" + Shown(Text(arguments, "when")) + ")"; };
     tool.execute = [set = executors.setReminder](const Json& arguments, const ToolCallContext& context)
@@ -462,12 +568,22 @@ ToolRegistry ToolRegistry::Project(const ToolPermissions& permissions, const Too
     {
         const std::string roots = DescribeRoots(permissions.approvedRoots);
         if (executors.readFile)
-            registry.Add(FileTool(false, executors, roots));
+            registry.Add(ReadFileTool(executors, roots, permissions.resultBytes));
         if (executors.listDirectory)
-            registry.Add(FileTool(true, executors, roots));
+            registry.Add(ListDirectoryTool(executors, roots));
+        if (executors.findFiles)
+            registry.Add(FindFilesTool(executors, roots));
+        if (executors.searchFiles)
+            registry.Add(SearchFilesTool(executors, roots));
+        if (permissions.fileWritesAvailable && executors.createFile)
+            registry.Add(CreateFileTool(executors, roots));
     }
     if (permissions.remindersAvailable && executors.setReminder)
         registry.Add(ReminderTool(executors));
+    if (permissions.remindersPending && executors.listReminders)
+        registry.Add(ListRemindersTool(executors));
+    if (permissions.remindersPending && executors.cancelReminder)
+        registry.Add(CancelReminderTool(executors));
     registry.Add(CalculatorTool());
     if (permissions.imageGenerationEnabled && executors.generateImage)
         registry.Add(ImageTool(executors));
@@ -512,6 +628,53 @@ const std::vector<ChatTool>& ToolRegistry::Tools() const
 void ToolRegistry::Add(ChatTool tool)
 {
     tools.push_back(std::move(tool));
+}
+
+std::string RepairToolArguments(const std::string& schemaJson, const std::string& arguments)
+{
+    const Json schema = Json::parse(schemaJson, nullptr, false);
+    Json parsed = Json::parse(arguments, nullptr, false);
+    if (!parsed.is_object() || !schema.is_object() || !schema.contains("properties") || !schema["properties"].is_object())
+        return arguments;
+    const Json& properties = schema["properties"];
+    const auto required = [&schema](const std::string& key)
+    {
+        return schema.contains("required") && schema["required"].is_array() &&
+               std::find(schema["required"].begin(), schema["required"].end(), Json(key)) != schema["required"].end();
+    };
+    bool changed = false;
+    Json repaired = Json::object();
+    for (const auto& [key, value] : parsed.items())
+    {
+        const std::string type = properties.contains(key) ? properties[key].value("type", "") : std::string{};
+        if (value.is_null() && !type.empty() && !required(key))
+        {
+            changed = true;
+            continue;
+        }
+        if (value.is_string() && (type == "integer" || type == "number" || type == "boolean"))
+        {
+            // Read as JSON, so only a whole, exact literal counts: "5" and "true", not "5 of them".
+            const Json literal = Json::parse(value.get<std::string>(), nullptr, false);
+            if ((type == "boolean" && literal.is_boolean()) || (type == "integer" && literal.is_number_integer()) ||
+                (type == "number" && literal.is_number()))
+            {
+                repaired[key] = literal;
+                changed = true;
+                continue;
+            }
+        }
+        if (type == "string" && (value.is_number() || value.is_boolean()))
+        {
+            repaired[key] = value.dump();
+            changed = true;
+            continue;
+        }
+        repaired[key] = value;
+    }
+    // A repeated key is lost by parsing, so text that needed no repair is passed on as written
+    // and the strict check still sees it.
+    return changed ? repaired.dump(-1, ' ', false, Json::error_handler_t::replace) : arguments;
 }
 
 bool ValidateToolArguments(

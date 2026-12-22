@@ -149,6 +149,10 @@ public:
         bool archiveEnabled = false;
         bool documentsAvailable = false;
         bool remindersAvailable = false;
+        bool remindersPending = false;
+        bool fileWritesAvailable = false;
+        // The chat model's context, for how much of a tool's result it can be shown.
+        int contextTokens = 0;
         bool imageGenerationEnabled = false;
         std::function<void(const std::vector<conversationMediaReference>&)> discardGeneratedMedia;
         // Allowlisted tools from the owner's MCP servers, gated by the MCP manager.

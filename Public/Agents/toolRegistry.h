@@ -64,6 +64,9 @@ struct ChatTool
     // Arguments larger than this are refused before validation. Code and patches need more
     // room than a query; every other tool keeps the default.
     std::size_t maxArgumentBytes = 8192;
+    // The effect of a second identical call in one turn is never wanted: two of the same
+    // reminder, the same fact saved twice. Read-only calls are always treated this way.
+    bool oncePerTurn = false;
 };
 
 // The guest code tools (sandboxTools.cpp): a network-less Python interpreter and coding
@@ -124,6 +127,12 @@ struct ToolPermissions
     // Folders read_file and list_dir may name; empty means no file tools.
     std::vector<std::filesystem::path> approvedRoots;
     bool remindersAvailable = false;
+    // list_reminders and cancel_reminder: at least one reminder is waiting.
+    bool remindersPending = false;
+    // create_file: the owner's policy can be asked for a write inside the approved folders.
+    bool fileWritesAvailable = false;
+    // How much of one result the loop will show the model, so read_file can page to fit.
+    std::size_t resultBytes = 4000;
     bool imageGenerationEnabled = false;
     SandboxToolPermissions sandbox;
     // delegate_task: conversation.delegation and what the person said this turn.
@@ -147,7 +156,15 @@ struct ToolExecutors
     std::function<ToolExecution(const std::string& query, const ToolCallContext&)> searchDocuments;
     std::function<ToolExecution(const std::string& path, const ToolCallContext&)> readFile;
     std::function<ToolExecution(const std::string& path, const ToolCallContext&)> listDirectory;
+    // By name and by content, inside `folder` or, when it is empty, every approved folder.
+    std::function<ToolExecution(const std::string& name, const std::string& folder, const ToolCallContext&)> findFiles;
+    std::function<ToolExecution(const std::string& text, const std::string& folder, const ToolCallContext&)> searchFiles;
+    // A new text file; an existing one is never replaced.
+    std::function<ToolExecution(const std::string& path, const std::string& content, const ToolCallContext&)> createFile;
     std::function<ToolExecution(const std::string& text, const std::string& when, const ToolCallContext&)> setReminder;
+    std::function<ToolExecution(const ToolCallContext&)> listReminders;
+    // `number` as list_reminders shows it.
+    std::function<ToolExecution(int number, const ToolCallContext&)> cancelReminder;
     std::function<ToolExecution(const std::string& prompt, const ToolCallContext&)> generateImage;
     SandboxToolExecutors sandbox;
     // The session's delegation owner. Submitting returns at once with a task id; the workers
@@ -178,6 +195,13 @@ class ToolRegistry
 void AddSandboxTools(ToolRegistry& registry, const SandboxToolPermissions& permissions, const SandboxToolExecutors& executors);
 
 inline constexpr std::size_t MaximumToolArgumentBytes = 8192;
+inline constexpr std::size_t MaximumCreatedFileCharacters = 16000;
+
+// Puts right what small models get wrong without changing what was asked: a number or true or
+// false written as text, a number where text belongs, and an optional value sent as null.
+// Everything else is left for ValidateToolArguments to judge. Returns `arguments` untouched
+// when nothing needed repair or the text is not a JSON object.
+[[nodiscard]] std::string RepairToolArguments(const std::string& schemaJson, const std::string& arguments);
 
 // Parses `arguments` and checks it strictly against the subset of JSON Schema the
 // registry writes: an object with typed properties, required keys and no others;
