@@ -81,6 +81,9 @@ The design rule: **one Revia**. Reflex, Fast, Main, and Expert share one identit
   | `recall_history` | Searches the archive of earlier conversations by subject and time ("yesterday", "last week") | The conversation archive is on |
   | `search_documents` | Searches the [documents you attached](#attachments-and-your-documents) for passages | You have kept documents and the main model runs on this PC |
   | `read_file`, `list_dir` | Reads a text file or lists a folder | Only inside your approved folders, through the same policy, confirmation and audit as any file action |
+  | `find_files`, `search_files` | Finds a file by its name, or a line by its words, anywhere in the approved folders. When nothing fits exactly it shows what is close | Same as `read_file`. Files kept only in the cloud are not downloaded to search them |
+  | `create_file` | Writes a new text file, such as a note or a list. It never replaces a file | An approved folder, and you confirm each one unless your policy already allows it |
+  | `list_reminders`, `cancel_reminder` | Shows what is waiting, or cancels one | When something is waiting |
   | `set_reminder` | Sets a reminder with the same parser and saved list as "remind me in 10 minutes to ..." | Always, in a private chat |
   | `calculator` | Exact arithmetic: `+ - * / **`, parentheses, decimals, simple units | Always, in a private chat |
   | `generate_image` | Makes a picture in the Canvas window | Image generation is enabled |
@@ -513,6 +516,21 @@ What to expect on the dev PC (RTX 5070 12 GB + RTX 2070 Super 8 GB). These are *
 - As Expert (`Full9B`): roughly 7 GiB at the Expert's 8K context with the projector, about 0.8 GiB more than the current Expert. Neither card has 7 GiB free once Main, Whisper and the voice workers are loaded, so llama.cpp's fitting will put some layers in system RAM and the Expert will be slower than a model that fits. It is unloaded again after `intelligence.expert.idleGraceSeconds`.
 
 Turn logs and the router still name the old models ("Qwen3-VL 8B") in a few places; the worker that actually runs is the one in `Config\settings.json`, which `/models` shows.
+
+#### Trying Qwen4-35B-A3B
+
+Qwen4-35B-A3B has 35 billion weights but uses about 3 billion for each token, so most of it can stay in system memory while the GPU keeps the parts used most. **Nobody has run it in Revia yet.** It needs about 36 GB of disk, about 32 GB of free RAM, and a newer llama.cpp than the pinned one, which the script installs in a folder of its own.
+
+```powershell
+.\Tools\TryQwen4.ps1 -Mode Install    # downloads, checks every hash, changes no settings
+.\Tools\TryQwen4.ps1 -Mode Compare    # close Revia first: speed and real tasks, current Main against Qwen4
+.\Tools\TryQwen4.ps1 -Mode Use        # switch Main to it
+.\Tools\TryQwen4.ps1 -Mode Undo       # switch back
+```
+
+Look at the wait before the first word as well as tokens per second: a model kept partly in system memory reads a new prompt more slowly. `llm.expertCache` turns on llama.cpp's `--moe-cache-fit`, which needs a build from December 2026 or later; `Use` sets it together with the new server.
+
+`ReviaAgentToolLive` is what compares the tasks: 18 everyday requests ("what's on my grocery list?", "cancel my dentist reminder") through the real tool loop, judged on what was done. It runs against any llama-server and is never part of CTest.
 
 All workers are separate local processes bound to `127.0.0.1` so each GPU gets its own CUDA context and a crash cannot take Revia down. Nothing is sent to a cloud model unless you set up the [optional cloud model](#optional-cloud-model).
 

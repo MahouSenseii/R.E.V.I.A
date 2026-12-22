@@ -35,6 +35,10 @@ struct ToolLoopLimits
     std::size_t maxStalledSteps = 2;
 };
 
+// What a turn that offers tools is told about using them, after the person's message.
+// Names only what `offered` holds.
+[[nodiscard]] std::string ToolUseReplyNote(const ToolRegistry& offered, bool agentsRequested);
+
 // Room for results that suits a model's context. The defaults were sized for 8K; a 32K model
 // was being shown the first 4,000 bytes of a file it had space to read properly.
 [[nodiscard]] ToolLoopLimits ToolLoopLimitsFor(int contextTokens);

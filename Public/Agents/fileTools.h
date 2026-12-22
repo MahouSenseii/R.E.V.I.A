@@ -38,10 +38,16 @@ class FileSearch
 
     FileSearch(ChatActionPort port, std::vector<std::filesystem::path> roots, Prepare prepare = {}, FileSearchLimits limits = {});
 
-    // By name: words that must all appear in it, or a pattern with * and ?. Newest first.
+    // By name: words that must all appear in it, or a pattern with * and ?. Newest first. When
+    // no name fits, the closest names, or else the newest files, so the next call can be right.
     [[nodiscard]] ToolExecution FindByName(const std::string& name, const std::string& folder, const ToolCallContext& context) const;
     // By content: the lines that hold `text`, ignoring case, as path:line: text.
+    // When nothing does, the closest: files named like it, and lines with other forms of its words.
     [[nodiscard]] ToolExecution FindByContent(const std::string& text, const std::string& folder, const ToolCallContext& context) const;
+
+    // A bare or relative name as the one file it can mean, or unchanged when it is already
+    // absolute, unknown, or shared by two files. Reading it still goes through the action port.
+    [[nodiscard]] std::string Locate(const std::string& authored, const ToolCallContext& context) const;
 
   private:
     struct Entry

@@ -221,6 +221,7 @@ llmSettings BuildTierSettings(const llmSettings& base, const modelTierSettings& 
     // The quantized KV cache was chosen for Main's 32K context. Fast and Expert keep
     // llama.cpp's default cache at their own smaller contexts.
     output.kvCacheType.clear();
+    output.bExpertCache = false;
     // Prompt batches are measured for Main's model on Main's device; they say nothing
     // about another model on another device.
     output.batchSize = 0;
@@ -504,7 +505,6 @@ ReviaSession::ReviaSession(CompanionPaths paths, std::shared_ptr<policy::Compani
                     return agents::RunChatAction(*port, std::move(request), call);
                 };
             };
-            grant.executors.readFile = fileTool(actions::ActionType::ReadTextFile);
             grant.executors.listDirectory = fileTool(actions::ActionType::ListDirectory);
             const auto prepareAction = [this, origin, stopToken](actions::ActionRequest& request)
             {
@@ -518,6 +518,8 @@ ReviaSession::ReviaSession(CompanionPaths paths, std::shared_ptr<policy::Compani
             { return fileSearch->FindByName(name, folder, call); };
             grant.executors.searchFiles = [fileSearch](const std::string& text, const std::string& folder, const agents::ToolCallContext& call)
             { return fileSearch->FindByContent(text, folder, call); };
+            grant.executors.readFile = [fileSearch, read = fileTool(actions::ActionType::ReadTextFile)](const std::string& path, const agents::ToolCallContext& call)
+            { return read(fileSearch->Locate(path, call), call); };
             // Offered only when there is someone to ask: a write needs approval unless the
             // owner's own policy already allows it.
             grant.fileWritesAvailable = handler != nullptr;

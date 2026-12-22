@@ -535,6 +535,7 @@ if(BUILD_TESTING)
     revia_add_studio_check(ReviaPersonaIdentityTests Tests/personaIdentityTests.cpp RunPersonaIdentityTests)
     revia_add_studio_check(ReviaChosenMemoryTests Tests/chosenMemoryTests.cpp RunChosenMemoryTests)
     revia_add_studio_check(ReviaAssistantToolsTests Tests/assistantToolsTests.cpp RunAssistantToolsTests)
+    revia_add_studio_check(ReviaModelFileTests Tests/modelFileTests.cpp RunModelFileTests)
     revia_add_studio_check(ReviaDecisionJournalTests Tests/decisionJournalTests.cpp RunDecisionJournalTests)
     revia_add_studio_check(ReviaSpeakerRecognitionTests Tests/speakerRecognitionTests.cpp RunSpeakerRecognitionTests)
     revia_add_studio_check(ReviaSpeakerEnrollmentDialogueTests Tests/speakerEnrollmentDialogueTests.cpp RunSpeakerEnrollmentDialogueTests)
@@ -801,6 +802,9 @@ if(BUILD_TESTING)
     # Opt-in multi-turn conversations through the production session; never run by CTest.
     add_executable(ReviaConversationTrialLive Tools/Quality/conversationTrialLive.cpp)
     revia_link_foundation(ReviaConversationTrialLive)
+    # Opt-in: her real tools and tool loop against a running model, judged by what was done.
+    add_executable(ReviaAgentToolLive Tools/Quality/agentToolLive.cpp)
+    revia_link_foundation(ReviaAgentToolLive)
     # Opt-in, disposable-runtime qualification; never launches a model in CTest.
     add_executable(ReviaCompanionAwarenessLive Tools/Quality/companionAwarenessLive.cpp)
     revia_link_foundation(ReviaCompanionAwarenessLive)

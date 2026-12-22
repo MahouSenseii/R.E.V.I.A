@@ -238,6 +238,10 @@ bool ReadSettings(json& data, appSettings& outSettings)
             {
                 outSettings.llm.kvCacheType = llmData["kvCacheType"].get<std::string>();
             }
+            if (llmData.contains("expertCache"))
+            {
+                outSettings.llm.bExpertCache = llmData["expertCache"].get<bool>();
+            }
             ReadPromptBatch(llmData, outSettings.llm);
 
             if (llmData.contains("parallelRequests"))

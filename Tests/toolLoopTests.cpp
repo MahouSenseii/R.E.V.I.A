@@ -779,7 +779,7 @@ void TestBudgetExhaustionAsksForAnAnswer()
     messageRouter router((directory.root / "budget.db").string());
     Configure(router, backend.port);
     for (int step = 0; step < 2; ++step)
-        backend.Then({ScriptedBackend::Call(0, "s" + std::to_string(step), "calculator", R"({"expression":"1 + 1"})", "tool_calls")});
+        backend.Then({ScriptedBackend::Call(0, "s" + std::to_string(step), "calculator", R"({"expression":"1 + )" + std::to_string(step + 1) + R"("})", "tool_calls")});
     backend.Then({ScriptedBackend::Text("Two, every time. "),
         ScriptedBackend::Call(0, "late", "calculator", R"({"expression":"2"})", "tool_calls")});
     ToolPermissions permissions;

@@ -296,7 +296,7 @@ ChatTool ReadFileTool(const ToolExecutors& executors, const std::string& roots, 
     tool.definition = {"read_file",
         "Read a text file. Only files inside these approved folders can be read: " + roots +
             ". A long file comes a part at a time and says how to read on. If you only know a file's name, use find_files first.",
-        ObjectSchema({{"path", StringSchema(1, 2048, "The absolute path.")},
+        ObjectSchema({{"path", StringSchema(1, 2048, "The absolute path, or just the file's name.")},
                          {"start_line", IntegerSchema(1, 10000000, "Optional: the line to start from, to read on in a long file.")}},
             {"path"})};
     // Policy may ask the person before a read; prompts never overlap.

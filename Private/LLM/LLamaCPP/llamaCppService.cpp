@@ -4,6 +4,7 @@
 #include "Core/profile.h"
 #include "Agents/replyReviewPrompt.h"
 #include "Identity/personaIdentity.h"
+#include "LLM/writtenToolCalls.h"
 #include "LLM/backendTypes.h"
 #include "LLM/embeddingTypes.h"
 #include "LLM/endpointSettings.h"
@@ -202,6 +203,7 @@ namespace
     {
         std::optional<std::pair<std::size_t, std::size_t>> purpose;
         std::optional<std::pair<std::size_t, std::size_t>> answer;
+        std::optional<std::pair<std::size_t, std::size_t>> continuity;
         for (std::size_t begin = 0; begin < posture.size();)
         {
             const std::size_t separator = posture.find("\n\n", begin);
@@ -215,13 +217,18 @@ namespace
                 purpose = std::pair{begin, end};
             if (paragraph.starts_with("Answer posture:"))
                 answer = std::pair{begin, end};
+            if (paragraph.starts_with(conversationContext::ContinuityLead))
+                continuity = std::pair{begin, end};
             if (separator == std::string::npos)
                 break;
             begin = separator + 2;
         }
 
         std::vector<std::string> paragraphs;
-        for (const auto& selected : {purpose, answer})
+        // What the person asked her to keep, in their own words, is the only copy once the
+        // chat has moved on. It lost lines whenever another note made the turn a little longer.
+        // Last, because it is the first of these given up when even they do not fit.
+        for (const auto& selected : {purpose, answer, continuity})
         {
             if (!selected)
                 continue;
@@ -236,17 +243,20 @@ namespace
         if (block.size() <= budget)
             return block;
         std::string priority;
+        std::vector<std::string> kept;
         for (const auto& paragraph : paragraphs)
         {
-            if (!priority.empty())
-                priority += "\n\n";
-            priority += paragraph;
+            const std::size_t needed = priority.size() + (priority.empty() ? 0 : 2) + paragraph.size();
+            if (needed > budget && !kept.empty())
+                break;
+            priority += (priority.empty() ? "" : "\n\n") + paragraph;
+            kept.push_back(paragraph);
         }
         if (priority.empty() || priority.size() > budget)
             return revia::llm::CompactToTokenBudget(block, budget, marker);
 
         std::string state = block;
-        for (const auto& paragraph : paragraphs)
+        for (const auto& paragraph : kept)
         {
             const auto begin = state.find(paragraph);
             if (begin == std::string::npos)
@@ -2266,7 +2276,12 @@ responseOutput llamaCppService::GenerateResponse(const std::vector<conversationM
             // An unterminated <think> keeps its content out of visibleResponse, so nothing
             // inside one is ever emitted, spoken, or shown while it is still open.
             std::string inlineReasoning;
-            const std::string visibleResponse = VisibleReplyText(fullResponse, onReasoning ? &inlineReasoning : nullptr);
+            std::string visibleResponse = VisibleReplyText(fullResponse, onReasoning ? &inlineReasoning : nullptr);
+            // A call written into the reply is not streamed. If it turns out to be ordinary
+            // text after all, it is sent with the tail once the reply is complete.
+            if (offerTools)
+                if (const auto call = revia::llm::WrittenToolCallStart(visibleResponse); call != std::string::npos)
+                    visibleResponse.resize(call);
             // A model that writes its thinking inline, inside <think>, is shown the same
             // way as one whose thinking the server separates.
             if (onReasoning && inlineReasoning.size() > inlineReasoningSent.size() &&
@@ -2405,8 +2420,19 @@ responseOutput llamaCppService::GenerateResponse(const std::vector<conversationM
 
     terminal.invalid = terminal.invalid || buffer.find_first_not_of(" \t\r\n") != std::string::npos;
     const bool callsAllowed = offerTools && tools->allowCalls;
-    const NativeTerminalState terminalState = ClassifyNativeTermination(terminal, stopToken.stop_requested(),
+    NativeTerminalState terminalState = ClassifyNativeTermination(terminal, stopToken.stop_requested(),
         callsAllowed, offerTools && !tools->allowCalls && !cleanedResponse.empty());
+    if (offerTools && requestedCalls.empty() &&
+        (terminalState == NativeTerminalState::CompletedText || terminalState == NativeTerminalState::OutputLimit))
+    {
+        auto written = revia::llm::TakeWrittenToolCalls(cleanedResponse, [tools](const std::string& name)
+        { return std::any_of(tools->definitions.begin(), tools->definitions.end(), [&name](const auto& tool) { return tool.name == name; }); });
+        if (callsAllowed && !written.empty() && terminalState == NativeTerminalState::CompletedText)
+        {
+            requestedCalls = std::move(written);
+            terminalState = NativeTerminalState::CompletedToolStep;
+        }
+    }
     const auto cancelledReply = [&]()
     {
         output.response = "I stopped that response.";

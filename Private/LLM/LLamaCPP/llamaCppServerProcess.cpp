@@ -286,6 +286,8 @@ std::vector<std::string> BuildLlamaServerArguments(
     {
         add({"--fit", "off"});
     }
+    if (settings.bExpertCache)
+        add({"--moe-cache-fit"});
     // A quantized V cache cannot run without flash attention, and "auto" may resolve to
     // off on a device without support, which fails the context outright. Ask for it.
     const bool quantizedCache = IsQuantizedKvCacheType(settings.kvCacheType);

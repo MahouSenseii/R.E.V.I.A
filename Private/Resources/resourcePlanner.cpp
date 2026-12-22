@@ -1,6 +1,7 @@
 #include "Core/appSettings.h"
 #include "Resources/resourceSettings.h"
 #include "Resources/resourcePlanner.h"
+#include "LLM/LLamaCPP/ggufModel.h"
 #include "LLM/LLamaCPP/llamaCppServerProcess.h"
 
 #include <algorithm>
@@ -579,7 +580,10 @@ ResourceRequirements EstimateResourceRequirements(const appSettings& settings, c
     ResourceRequirements requirements;
     // GGUF size is the most reliable portable floor. The extra GiB covers graph/KV and
     // projector transients; llama.cpp --fit still performs the final exact calculation.
-    requirements.chatWorkingSetMiB = FileMiB(settings.llm.modelPath) + 1024;
+    // A mixture-of-experts model's experts are left out: they can sit in system memory, and
+    // counting them would spread the chat model over the card her voice runs on.
+    const auto model = revia::llm::InspectGgufModel(ResolveRuntimePath(settings.llm.modelPath));
+    requirements.chatWorkingSetMiB = (model.GpuBytes() + MiB - 1) / MiB + 1024;
     if (settings.llm.bVisionEnabled)
     {
         requirements.chatWorkingSetMiB += FileMiB(settings.llm.multimodalProjectorPath);
@@ -986,7 +990,9 @@ void ApplyResourcePlan(const ResourcePlan& plan, appSettings& settings)
     settings.llm.cpuThreads = plan.chatCpuThreads;
     settings.llm.cpuBatchThreads = plan.chatBatchThreads;
     settings.llm.ramCacheMiB = plan.llamaPromptCacheMiB;
-    settings.llm.modelLoadMode = "mmap";
+    // With the expert cache llama.cpp picks this itself: a memory-mapped file cannot be
+    // pinned, and experts that are not pinned reach the GPU more slowly.
+    settings.llm.modelLoadMode = settings.llm.bExpertCache ? "auto" : "mmap";
     settings.llm.reservedVramMiB = 0;
 
     settings.speech.qwenDevice = plan.voiceDevice;

@@ -36,6 +36,10 @@ struct llmSettings
     // positive value is the real maximum RAM allocation passed to --cache-ram.
     int ramCacheMiB = -1;
     std::string modelLoadMode = "auto";
+    // For a mixture-of-experts model larger than the GPU: keep every expert in system memory
+    // and the busiest ones on the GPU as well (llama-server --moe-cache-fit). Off by default
+    // because llama.cpp builds before December 2026 refuse to start with the option.
+    bool bExpertCache = false;
     int contextSize = 8192;
     // K and V cache element type passed to llama-server, for example "q8_0". Empty keeps
     // llama.cpp's f16 default. A quantized V cache requires flash attention, so a

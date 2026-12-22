@@ -7,6 +7,7 @@
 #include "Memory/memoryTypes.h"
 #include "Core/messageRouter.h"
 #include "Core/runtimePath.h"
+#include "LLM/LLamaCPP/ggufModel.h"
 
 #include <algorithm>
 #include <cctype>
@@ -17,9 +18,8 @@ namespace
 std::uint64_t ArtifactMiB(const std::string& modelPath, const std::string& projectorPath = {})
 {
     std::error_code error;
-    std::uintmax_t bytes = std::filesystem::file_size(
-        revia::core::ResolveRuntimePath(modelPath), error);
-    if (error) bytes = 0;
+    std::uintmax_t bytes = revia::llm::InspectGgufModel(
+        revia::core::ResolveRuntimePath(modelPath)).totalBytes;
     if (!projectorPath.empty())
     {
         error.clear();

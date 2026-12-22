@@ -102,6 +102,47 @@ std::string Trimmed(const std::string_view text)
         return {};
     return std::string(text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1));
 }
+
+// The words of `text` with their endings taken off, so "grocery list" also finds
+// "Groceries". Only used when the exact words found nothing.
+std::vector<std::string> Stems(const std::string& text)
+{
+    std::vector<std::string> stems;
+    std::string word;
+    const auto finish = [&]()
+    {
+        if (word.size() >= 6)
+            word.resize(word.size() - 2);
+        else if (word.size() >= 4 && word.back() == 's')
+            word.pop_back();
+        if (word.size() >= 3)
+            stems.push_back(word);
+        word.clear();
+    };
+    for (const char character : Lower(text))
+    {
+        if (std::isalnum(static_cast<unsigned char>(character)) || static_cast<unsigned char>(character) >= 0x80)
+            word += character;
+        else
+            finish();
+    }
+    finish();
+    return stems;
+}
+
+// A path as text to compare: lower case, with one kind of separator.
+std::string PathText(const std::filesystem::path& path)
+{
+    std::string text = Lower(actions::PathToUtf8(path));
+    std::replace(text.begin(), text.end(), '\\', '/');
+    return text;
+}
+
+// How many of `stems` appear in `lowered`.
+std::size_t Hits(const std::string& lowered, const std::vector<std::string>& stems)
+{
+    return static_cast<std::size_t>(std::count_if(stems.begin(), stems.end(), [&lowered](const std::string& stem) { return lowered.find(stem) != std::string::npos; }));
+}
 }
 
 bool FileNameMatches(const std::string& name, const std::string& pattern)
@@ -321,18 +362,37 @@ ToolExecution FileSearch::FindByName(const std::string& name, const std::string&
     if (Trimmed(name).empty())
         return ToolExecution::Fail("Say what the file's name contains, or give a pattern such as *.pdf.");
     std::vector<Entry> found;
+    // What to show when no name fits: the names that come closest, or else the newest files.
+    std::vector<std::pair<std::size_t, Entry>> near;
+    const std::vector<std::string> stems = Stems(name);
     std::string note;
     std::string error;
     const bool walked = Walk(folder, context, [&](const Entry& entry)
     {
-        if (FileNameMatches(actions::PathToUtf8(entry.path.filename()), name))
+        const std::string file = actions::PathToUtf8(entry.path.filename());
+        if (FileNameMatches(file, name))
             found.push_back(entry);
+        else if (found.empty())
+            near.emplace_back(Hits(PathText(entry.path), stems), entry);
         return true;
     }, note, error);
     if (!walked)
         return ToolExecution::Fail(error);
     std::sort(found.begin(), found.end(), [](const Entry& left, const Entry& right) { return left.modified > right.modified; });
     std::string content;
+    if (found.empty() && !near.empty())
+    {
+        std::sort(near.begin(), near.end(), [](const auto& left, const auto& right)
+        { return left.first != right.first ? left.first > right.first : left.second.modified > right.second.modified; });
+        const std::size_t best = near.front().first;
+        constexpr std::size_t MaximumNear = 12;
+        content = best > 0 ? "No file has exactly that in its name. The closest:\n" : "No file here has a name like that. The newest files here:\n";
+        for (std::size_t index = 0; index < near.size() && index < MaximumNear && near[index].first == best; ++index)
+            content += actions::PathToUtf8(near[index].second.path) + " (" + Size(near[index].second.bytes) + ")\n";
+        if (!note.empty())
+            content += "\n[" + note + "]";
+        return ToolExecution::Ok(std::move(content));
+    }
     for (std::size_t index = 0; index < found.size() && index < limits.maxResults; ++index)
         content += actions::PathToUtf8(found[index].path) + " (" + Size(found[index].bytes) + ")\n";
     if (found.empty())
@@ -344,6 +404,27 @@ ToolExecution FileSearch::FindByName(const std::string& name, const std::string&
     if (!note.empty())
         content += "\n[" + note + "]";
     return ToolExecution::Ok(std::move(content));
+}
+
+std::string FileSearch::Locate(const std::string& authored, const ToolCallContext& context) const
+{
+    const std::string path = Trimmed(authored);
+    const std::filesystem::path named = actions::Utf8ToPath(path);
+    if (path.empty() || named.is_absolute())
+        return path;
+    std::vector<std::filesystem::path> found;
+    std::string note;
+    std::string error;
+    const std::string tail = "/" + PathText(named.lexically_normal());
+    (void)Walk({}, context, [&](const Entry& entry)
+    {
+        const std::string whole = PathText(entry.path);
+        if (whole.size() >= tail.size() && whole.compare(whole.size() - tail.size(), tail.size(), tail) == 0)
+            found.push_back(entry.path);
+        return found.size() < 2;
+    }, note, error);
+    // Two files with one name: which was meant is not the host's to choose.
+    return found.size() == 1 ? actions::PathToUtf8(found.front()) : path;
 }
 
 ToolExecution FileSearch::FindByContent(const std::string& text, const std::string& folder, const ToolCallContext& context) const
@@ -360,9 +441,16 @@ ToolExecution FileSearch::FindByContent(const std::string& text, const std::stri
     std::size_t inTheCloud = 0;
     std::string note;
     std::string error;
+    // Kept in case no line holds the exact text: files named like it, and lines that hold
+    // every word of it in some form.
+    const std::vector<std::string> stems = Stems(text);
+    constexpr std::size_t MaximumNear = 12;
+    std::vector<std::string> near;
     const bool walked = Walk(folder, context, [&](const Entry& entry)
     {
         std::filesystem::path canonical;
+        if (!stems.empty() && near.size() < MaximumNear && Hits(PathText(entry.path), stems) == stems.size())
+            near.push_back(actions::PathToUtf8(entry.path) + " (its name)");
         if (entry.bytes == 0 || entry.bytes > limits.maxFileBytes || !Allows(actions::ActionType::ReadTextFile, entry.path, canonical))
             return true;
         if (++read > limits.maxFilesRead)
@@ -386,7 +474,19 @@ ToolExecution FileSearch::FindByContent(const std::string& text, const std::stri
         const std::string lowered = Lower(body);
         std::size_t at = lowered.find(wanted);
         if (at == std::string::npos)
+        {
+            if (stems.empty() || near.size() >= MaximumNear || Hits(lowered, stems) != stems.size())
+                return true;
+            std::istringstream lines(body);
+            std::string one;
+            for (std::size_t number = 1; near.size() < MaximumNear && std::getline(lines, one); ++number)
+            {
+                if (Hits(Lower(one), stems) == stems.size())
+                    near.push_back(actions::PathToUtf8(entry.path) + ":" + std::to_string(number) + ": " +
+                                   utf8::Prefix(utf8::Sanitize(Trimmed(one)), MaximumLineBytes));
+            }
             return true;
+        }
         ++files;
         std::size_t line = 1;
         std::size_t counted = 0;
@@ -408,8 +508,15 @@ ToolExecution FileSearch::FindByContent(const std::string& text, const std::stri
     }, note, error);
     if (!walked)
         return ToolExecution::Fail(error);
-    if (content.empty())
-        content = "No text file here contains that. Only plain text is searched, not PDF or Word files.";
+    if (content.empty() && !near.empty())
+    {
+        content = "Nothing holds exactly that. The closest:\n";
+        for (const auto& line : near)
+            content += line + "\n";
+    }
+    else if (content.empty())
+        content = "No text file here contains that. Try one shorter word, or find_files to see what files there are. Only plain text is "
+                  "searched, not PDF or Word files.";
     else
         content += "[" + std::to_string(shown) + (shown == 1 ? " line in " : " lines in ") + std::to_string(files) +
                    (files == 1 ? " file" : " files") + (shown >= limits.maxResults ? "; there may be more" : "") + ".]\n";

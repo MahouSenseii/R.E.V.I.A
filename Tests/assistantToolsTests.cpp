@@ -3,6 +3,7 @@
 #include "Agents/toolLoop.h"
 #include "Agents/toolRegistry.h"
 #include "Core/messageRouter.h"
+#include "LLM/writtenToolCalls.h"
 #include "testSupport.h"
 
 #include <httplib.h>
@@ -125,6 +126,35 @@ void TestSearchSeesOnlyWhatPolicyAllows()
         "A search cut short by its limits did not say so.");
 }
 
+void TestASearchThatMissesSaysWhatIsClose()
+{
+    revia::tests::ScopedTestDirectory directory;
+    const auto root = directory.root / "notes";
+    Write(root / "lists" / "Groceries.md", "Oat milk\n");
+    Write(root / "meetings.txt", "We signed the contracts today\n");
+    Write(root / "a" / "plan.md", "one");
+    Write(root / "b" / "plan.md", "two");
+    Policy policy{root};
+    const FileSearch search(policy.Port(), {root});
+    const ToolCallContext context;
+    const auto named = search.FindByName("grocery list", "", context).content;
+    Check(Holds(named, "Groceries.md") && Holds(named, "closest") && !Holds(named, "meetings.txt"), "Another form of a file's name was not offered: " + named);
+    const auto unknown = search.FindByName("invoice", "", context).content;
+    Check(Holds(unknown, "No file here") && Holds(unknown, "meetings.txt"), "A search that found nothing did not show what there is: " + unknown);
+    const auto inside = search.FindByContent("grocery", "", context).content;
+    Check(Holds(inside, "Groceries.md (its name)"), "A file named like the words was not offered: " + inside);
+    const auto line = search.FindByContent("signed contract", "", context).content;
+    Check(Holds(line, "meetings.txt:1: We signed the contracts"), "A line with the same words was not offered: " + line);
+    Check(Holds(search.FindByContent("helicopter", "", context).content, "No text file"), "Unrelated text was called close.");
+
+    Check(std::filesystem::path(search.Locate("groceries.md", context)).filename() == "Groceries.md" &&
+              std::filesystem::path(search.Locate("groceries.md", context)).is_absolute(),
+        "A bare file name was not turned into its path.");
+    Check(search.Locate("plan.md", context) == "plan.md" && std::filesystem::path(search.Locate("a/plan.md", context)).is_absolute(),
+        "One of two files with the same name was picked, or the folder given with it was ignored.");
+    Check(search.Locate("absent.md", context) == "absent.md", "A name that is not there was changed.");
+}
+
 void TestLongFilesArePaged()
 {
     Check(TextPage("one\ntwo\n", 1, 4000).content == "one\ntwo\n", "A short file was changed.");
@@ -218,6 +248,11 @@ class Backend
                                                          {"function", {{"name", name}, {"arguments", arguments.dump()}}}}})}}},
             {"finish_reason", "tool_calls"}});
     }
+    void Say(const std::string& text)
+    {
+        std::lock_guard lock(mutex);
+        replies.push_back({{"delta", {{"content", text}}}, {"finish_reason", "stop"}});
+    }
     std::string LastResult(const std::size_t request)
     {
         std::lock_guard lock(mutex);
@@ -239,7 +274,7 @@ class Backend
     int calls = 0;
 };
 
-responseOutput Run(Backend& backend, const ToolLoop& loop)
+responseOutput Run(Backend& backend, const ToolLoop& loop, const messageRouter::DeltaHandler& onDelta = {})
 {
     revia::tests::ScopedTestDirectory directory;
     llmSettings settings;
@@ -251,7 +286,7 @@ responseOutput Run(Backend& backend, const ToolLoop& loop)
     embeddings.bEnabled = false;
     messageRouter router((directory.root / "loop.db").string());
     router.ApplyLLMSettings(settings, embeddings, aiProfile{});
-    return loop.Run(router, "Please help.", {{"user", "Please help."}}, {}, {}, {}, revia::llm::PrivateMemoryAccess::Denied);
+    return loop.Run(router, "Please help.", {{"user", "Please help."}}, {}, onDelta, {}, revia::llm::PrivateMemoryAccess::Denied);
 }
 
 ChatTool Counting(const std::string& name, const ToolEffect effect, int& count)
@@ -284,7 +319,7 @@ void TestRepeatedCallsAreNotRunAgain()
     Check(Holds(backend.LastResult(3), "already made this exact call"), "A repeat was not explained to the model.");
     // Two steps that ran nothing new: the next request asks for the answer.
     Check(backend.Requests().size() == 5 && backend.Requests().back().value("tool_choice", "") == "none" && output.bSuccess &&
-              output.response == "Done.",
+              output.response == "Done." && Holds(backend.LastResult(4), "No more tools can run") && !Holds(backend.LastResult(3), "No more tools"),
         "A model going in circles was not asked to answer.");
 }
 
@@ -316,6 +351,46 @@ void TestARefusedCallSaysHowToPutItRight()
     Check(Holds(backend.LastResult(1), "You have: look"), "An unknown tool was refused without naming the real ones: " + backend.LastResult(1));
     Check(looked == 1, "A number written as text was refused instead of read.");
     Check(Holds(backend.LastResult(3), "q (text, required)"), "A wrong argument was refused without naming the right ones: " + backend.LastResult(3));
+}
+
+void TestACallWrittenAsTextIsRunAndNeverSaid()
+{
+    const auto offered = [](const std::string& name) { return name == "look"; };
+    std::string text = "Let me check.\n\n<tool_call>\n<function=look>\n<parameter=q>\nline one\nline two\n</parameter>\n</function>\n</tool_call>";
+    auto calls = revia::llm::TakeWrittenToolCalls(text, offered);
+    Check(text == "Let me check." && calls.size() == 1 && Json::parse(calls.front().arguments) == Json({{"q", "line one\nline two"}}),
+        "A written call was not read, or was left in the reply: " + text);
+    text = "<tool_call>{\"name\":\"look\",\"arguments\":{\"n\":3}}</tool_call>";
+    calls = revia::llm::TakeWrittenToolCalls(text, offered);
+    Check(text.empty() && calls.size() == 1 && calls.front().arguments == R"({"n":3})", "A written JSON call was not read.");
+    text = "Hm.<tool_call>\n<function=look>\n<parameter=q>\nhalf";
+    Check(revia::llm::TakeWrittenToolCalls(text, offered).empty() && text == "Hm.", "A call cut short was run or said.");
+    for (const std::string example : {"Write <tool_call><function=other></function></tool_call> like this.", "The <tool_call> tag opens it.", "Plain."})
+    {
+        text = example;
+        Check(revia::llm::TakeWrittenToolCalls(text, offered).empty() && text == example, "Text that is not a call was changed: " + text);
+    }
+
+    int looked = 0;
+    ToolRegistry registry;
+    registry.Add(Counting("look", ToolEffect::ReadOnly, looked));
+    Backend backend;
+    backend.Say("One moment.\n<tool_call>\n<function=look>\n<parameter=q>\na\n</parameter>\n</function>\n</tool_call>");
+    std::string heard;
+    const auto output = Run(backend, ToolLoop(registry), [&heard](const std::string& delta) { heard += delta; });
+    Check(looked == 1 && output.bSuccess && output.response == "One moment.\n\nDone." && heard == output.response,
+        "A written call was not run, or its markup was streamed: " + heard);
+}
+
+void TestTheToolNoteNamesOnlyWhatIsOffered()
+{
+    int count = 0;
+    ToolRegistry registry;
+    registry.Add(Counting("web_search", ToolEffect::ReadOnly, count));
+    const auto note = ToolUseReplyNote(registry, true);
+    Check(Holds(note, "web_search") && !Holds(note, "find_files") && !Holds(note, "list_reminders") && !Holds(note, "delegate_task") &&
+              !Holds(note, "create_file"),
+        "The note named a tool this turn does not have.");
 }
 
 void TestRemindersCanBeListedAndCancelled()
@@ -357,12 +432,15 @@ void TestToolsAppearOnlyWithTheirPermission()
 void RunAssistantToolsTests()
 {
     TestSearchSeesOnlyWhatPolicyAllows();
+    TestASearchThatMissesSaysWhatIsClose();
     TestLongFilesArePaged();
     TestNewFilesAreTextAndNeverReplaceOne();
     TestRepairKeepsTheMeaning();
     TestRepeatedCallsAreNotRunAgain();
     TestAnEffectMakesReadingAgainWorthwhile();
     TestARefusedCallSaysHowToPutItRight();
+    TestACallWrittenAsTextIsRunAndNeverSaid();
+    TestTheToolNoteNamesOnlyWhatIsOffered();
     TestRemindersCanBeListedAndCancelled();
     TestToolsAppearOnlyWithTheirPermission();
     std::cout << "Assistant tool checks passed: file search, paging, new files, repairs, repeats, refusals, reminders and permissions.\n";
