@@ -223,7 +223,7 @@ ChatTool RememberTool(const ToolExecutors& executors)
     ChatTool tool;
     tool.definition = {"remember",
         "Keep one lasting fact in your long-term memory. This is your decision: use it when something will still matter in a "
-        "later conversation, and leave passing remarks alone. Write one plain sentence. A fact about the person you are talking "
+        "later conversation, and leave passing remarks alone. When the person asks you to remember something, always call it. Write one plain sentence. A fact about the person you are talking "
         "with begins \"The user\"; a lasting opinion or preference of your own begins with your own name.",
         ObjectSchema({{"about", StringSchema(4, 6, "\"person\" for a fact about them, \"self\" for one about you.")},
                          {"fact", StringSchema(8, 300, "The fact, as one sentence.")}},

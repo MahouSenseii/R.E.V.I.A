@@ -2530,6 +2530,7 @@ responseOutput llamaCppService::GenerateResponse(const std::vector<conversationM
         output.bSuccess = false;
         output.response = "The model returned an empty response.";
         output.reason = "Stream completed but no usable content tokens were received.";
+        output.bEmptyReply = true;
         output.bShouldSpeak = true;
         output.bShouldRemember = false;
         return output;

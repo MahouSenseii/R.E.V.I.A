@@ -382,6 +382,20 @@ void TestACallWrittenAsTextIsRunAndNeverSaid()
         "A written call was not run, or its markup was streamed: " + heard);
 }
 
+void TestAnEmptyAnswerAfterToolsIsAskedForOnce()
+{
+    int looked = 0;
+    ToolRegistry registry;
+    registry.Add(Counting("look", ToolEffect::ReadOnly, looked));
+    Backend backend;
+    backend.Call("look", {{"q", "a"}});
+    backend.Say("");
+    const auto output = Run(backend, ToolLoop(registry));
+    Check(output.bSuccess && output.response == "Done." && looked == 1 && backend.Requests().size() == 3 &&
+              backend.Requests().back().value("tool_choice", "") == "none",
+        "A tool turn that came back empty was not asked for its answer: " + output.reason);
+}
+
 void TestTheToolNoteNamesOnlyWhatIsOffered()
 {
     int count = 0;
@@ -440,6 +454,7 @@ void RunAssistantToolsTests()
     TestAnEffectMakesReadingAgainWorthwhile();
     TestARefusedCallSaysHowToPutItRight();
     TestACallWrittenAsTextIsRunAndNeverSaid();
+    TestAnEmptyAnswerAfterToolsIsAskedForOnce();
     TestTheToolNoteNamesOnlyWhatIsOffered();
     TestRemindersCanBeListedAndCancelled();
     TestToolsAppearOnlyWithTheirPermission();

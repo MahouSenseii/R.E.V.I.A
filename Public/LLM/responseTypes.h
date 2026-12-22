@@ -91,6 +91,8 @@ struct responseOutput
     // The backend refused a request because it offered tools (a server without tool
     // support). The caller falls back to a request without them.
     bool bToolsRejected = false;
+    // The reply finished normally and held nothing to say.
+    bool bEmptyReply = false;
     // Tool calls the host actually executed for this reply, across every step.
     std::size_t toolCallsExecuted = 0;
     // The exact local request and raw output behind a delivered text reply, so an owner

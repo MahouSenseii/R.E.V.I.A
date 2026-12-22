@@ -436,6 +436,7 @@ responseOutput ToolLoop::Run(const messageRouter& router, const std::string& inp
     // Still owed while the model has not asked for the tool the person's words require.
     bool requiredOwed = requiredCall.has_value();
     bool toldLastStep = false;
+    bool askedAgain = false;
     for (std::size_t step = 0;; ++step)
     {
         if (!callContext.Admitted())
@@ -468,6 +469,15 @@ responseOutput ToolLoop::Run(const messageRouter& router, const std::string& inp
             }
             output.bSuccess = false;
             output.reason = "The backend refused a later tool step. " + output.reason;
+        }
+        if (output.bEmptyReply && !askedAgain && !exchange.rounds.empty() && !exchange.rounds.back().results.empty() && callContext.Admitted())
+        {
+            // The work is done and only the words are missing: she would have said nothing
+            // about what she just looked up. Asked once more, for an answer and no call.
+            askedAgain = true;
+            exchange.allowCalls = false;
+            exchange.rounds.back().results.back().content += "\n[Your last reply was empty. Answer the person in words now, without a tool.]";
+            output = router.RouteMessage(input, context, stopToken, stepDelta, decision, memoryAccess, &exchange);
         }
         if (!output.bSuccess)
         {
