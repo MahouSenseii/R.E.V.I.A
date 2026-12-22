@@ -2,8 +2,10 @@
 #include "Memory/longTermMemory.h"
 #include "observedLocalModel.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -42,11 +44,11 @@ void WriteJson(const std::filesystem::path& path, const json& value)
 // Every optional host is off; memory, embeddings, identity and the archive stay on, and
 // the models are the caller's servers behind the observation proxies.
 void IsolateSettings(const std::filesystem::path& path, const int mainPort, const int fastPort, const int embeddingPort,
-    const std::string& delegation, const int mainContext)
+    const std::string& delegation, const int mainContext, const std::string& mainModel)
 {
     json settings = ReadJson(path);
     auto& llm = settings["llm"];
-    llm.update({{"host", "127.0.0.1"}, {"port", mainPort}, {"modelName", "Qwen3.5-4B-Q4_K_M.gguf"}, {"autoStartServer", false},
+    llm.update({{"host", "127.0.0.1"}, {"port", mainPort}, {"modelName", mainModel}, {"autoStartServer", false},
         {"shutdownServerOnExit", false}, {"autoTune", false}, {"visionEnabled", false}, {"contextSize", mainContext}});
     llm["cloud"]["enabled"] = false;
     auto& intelligence = settings["intelligence"];
@@ -72,6 +74,11 @@ void WaitForQuiet(ReviaSession& session, const revia::quality::ObservedLocalMode
     const std::chrono::seconds limit)
 {
     const auto deadline = std::chrono::steady_clock::now() + limit;
+    // Three seconds is longer than a small model's memory evaluation and shorter than a
+    // 27B's, whose turn then looked settled while the evaluation was still running. A
+    // trial of a slow model sets REVIA_TRIAL_QUIET_SECONDS.
+    const char* configured = std::getenv("REVIA_TRIAL_QUIET_SECONDS");
+    const auto quiet = std::chrono::seconds(std::clamp(configured ? std::atoi(configured) : 3, 1, 60));
     std::size_t seen = 0;
     auto quietSince = std::chrono::steady_clock::now();
     while (std::chrono::steady_clock::now() < deadline)
@@ -83,7 +90,7 @@ void WaitForQuiet(ReviaSession& session, const revia::quality::ObservedLocalMode
             seen = requests;
             quietSince = std::chrono::steady_clock::now();
         }
-        else if (std::chrono::steady_clock::now() - quietSince >= 3s)
+        else if (std::chrono::steady_clock::now() - quietSince >= quiet)
         {
             return;
         }
@@ -110,7 +117,8 @@ json Workflow(const ReviaSession& session)
         nodes.push_back({{"id", node.id}, {"state", revia::agents::ToString(node.state)}, {"attempts", attempts}});
     }
     json view = {{"state", revia::agents::ToString(snapshot.state)}, {"providerCalls", snapshot.providerCalls},
-        {"toolCalls", snapshot.toolCalls}, {"nodes", nodes}, {"result", session.AgentWorkflowResult()}};
+        {"toolCalls", snapshot.toolCalls}, {"nodes", nodes}, {"result", session.AgentWorkflowResult()},
+        {"stopped", session.AgentWorkflowStoppedReport()}, {"pending", session.AgentWorkflowPendingReport()}};
     if (const auto task = session.DelegatedTask())
         view["task"] = {{"status", ToString(task->status)}, {"objective", task->objective}, {"access", task->access},
             {"reason", task->reason}, {"detail", task->detail}};
@@ -155,12 +163,23 @@ int main(int argc, char** argv)
             fast = std::make_unique<revia::quality::ObservedLocalModel>(fastUpstream);
         // The shipped Main context; below 16K no tool, delegate_task included, is offered at all.
         IsolateSettings(root / "Config/settings.json", main.port, fast ? fast->port : 0, embeddingPort,
-            script.value("delegation", std::string("off")), script.value("mainContext", 32768));
+            script.value("delegation", std::string("off")), script.value("mainContext", 32768),
+            // The name the Main server reports. Revia refuses a server that serves another model,
+            // so a script that tests a different Main names it here.
+            script.value("mainModel", std::string("Qwen3.5-4B-Q4_K_M.gguf")));
         if (script.contains("approvedRoots"))
         {
             // Seeded into the live permissions file on first start; workers read them only.
             json capabilities = ReadJson(root / "Config/capabilities.json");
             capabilities["approvedRoots"] = script.at("approvedRoots");
+            WriteJson(root / "Config/capabilities.json", capabilities);
+        }
+        if (script.contains("capabilities"))
+        {
+            // A script that tests more than reading says so: these replace the shipped,
+            // locked-down values in this trial's own copy only.
+            json capabilities = ReadJson(root / "Config/capabilities.json");
+            capabilities.merge_patch(script.at("capabilities"));
             WriteJson(root / "Config/capabilities.json", capabilities);
         }
         std::filesystem::current_path(root);
@@ -187,6 +206,9 @@ int main(int argc, char** argv)
         };
         if (!session->Start())
             throw std::runtime_error("ReviaSession did not start.");
+        // A trial with or without the checking worker's own check, where a script says which.
+        if (script.contains("agentOwnCheck"))
+            session->SetAgentOwnCheck(script.at("agentOwnCheck").get<bool>());
         subscribe();
         transcript["hostsAfterStart"] = ReviaSessionTestAccess::DisabledHosts(*session);
         for (const auto& conversation : script.at("conversations"))
@@ -199,6 +221,8 @@ int main(int argc, char** argv)
                 session = std::make_unique<ReviaSession>();
                 if (!session->Start())
                     throw std::runtime_error("ReviaSession did not restart.");
+                if (script.contains("agentOwnCheck"))
+                    session->SetAgentOwnCheck(script.at("agentOwnCheck").get<bool>());
                 subscribe();
                 record["restarted"] = true;
             }
@@ -252,6 +276,97 @@ int main(int argc, char** argv)
                 record["workflow"] = Workflow(*session);
                 std::lock_guard lock(deliveredMutex);
                 record["delivered"] = delivered;
+            }
+            if (conversation.contains("agentStudio"))
+            {
+                // The owner's own Agent Studio run with permitted tools. Unlike a chat hand-off,
+                // its workers may write and run what the capabilities allow.
+                const auto& studio = conversation.at("agentStudio");
+                const auto begun = std::chrono::steady_clock::now();
+                json outcome = {{"objective", studio.at("objective")}};
+                std::string error;
+                if (!session->StartAgentWorkflow(studio.at("objective").get<std::string>(), AgentProviderMode::LocalWithTools, error))
+                    outcome["refused"] = error;
+                else
+                {
+                    const auto deadline = begun + std::chrono::seconds(studio.value("waitSeconds", 600));
+                    const auto running = [&]
+                    {
+                        const auto state = session->AgentWorkflowSnapshot().state;
+                        // A run held for the owner's decision has ended as far as this trial goes.
+                        return state == revia::agents::WorkflowState::Running || state == revia::agents::WorkflowState::Waiting ||
+                               (state == revia::agents::WorkflowState::AwaitingAcceptance && session->AgentWorkflowPendingReport().empty());
+                    };
+                    while (running() && std::chrono::steady_clock::now() < deadline)
+                    {
+                        session->PollBackgroundEvents();
+                        std::this_thread::sleep_for(100ms);
+                    }
+                    outcome["timedOut"] = running();
+                    if (running())
+                        session->CancelAgentWorkflow();
+                    // Send back, as the owner does in the panel: only when a check of the checking worker's own
+                    // failed, with the request again and that check as the changed input of the named step.
+                    const std::string marker = "a further check of the checking worker's own failed: ";
+                    const std::string report = session->AgentWorkflowPendingReport() + "\n" + session->AgentWorkflowStoppedReport();
+                    const auto failedAt = report.find(marker);
+                    // Or, where the script says so, a run that stopped unverified after the named step had finished.
+                    const auto ended = session->AgentWorkflowSnapshot();
+                    const std::string backNode = studio.contains("sendBack") ? studio.at("sendBack").value("node", std::string("analysis")) : std::string();
+                    const bool stoppedAfterNode =
+                        ended.state == revia::agents::WorkflowState::Paused &&
+                        std::any_of(ended.nodes.begin(), ended.nodes.end(),
+                            [&](const auto& node) { return node.id == backNode && node.state == revia::agents::WorkflowState::Succeeded; });
+                    if (studio.contains("sendBack") && !running() &&
+                        (failedAt != std::string::npos || (studio.at("sendBack").value("whenStopped", false) && stoppedAfterNode)))
+                    {
+                        const auto& back = studio.at("sendBack");
+                        const auto from = failedAt == std::string::npos ? 0 : failedAt + marker.size();
+                        const std::string failed =
+                            failedAt == std::string::npos
+                                ? back.value("withoutCheck", std::string("the checking step could not establish that the change meets the documented rules"))
+                                : report.substr(from, report.find('\n', from) == std::string::npos ? std::string::npos : report.find('\n', from) - from);
+                        std::string revised = back.value("input", std::string("{objective}\n\n{failed}"));
+                        for (const auto& [key, value] : {std::pair<std::string, std::string>{"{objective}", studio.at("objective").get<std::string>()},
+                                 std::pair<std::string, std::string>{"{failed}", failed}})
+                            for (auto at = revised.find(key); at != std::string::npos; at = revised.find(key, at + value.size()))
+                                revised.replace(at, key.size(), value);
+                        json sent = {{"before", Workflow(*session)}, {"failedCheck", failed}, {"input", revised}};
+                        // The files as the first attempt left them, for whoever judges it afterwards.
+                        if (back.contains("snapshot") && script.contains("approvedRoots") && !script.at("approvedRoots").empty())
+                        {
+                            std::error_code copyError;
+                            std::filesystem::copy(script.at("approvedRoots").at(0).get<std::string>(), back.at("snapshot").get<std::string>(),
+                                std::filesystem::copy_options::recursive, copyError);
+                            sent["snapshot"] = copyError ? "not copied: " + copyError.message() : back.at("snapshot").get<std::string>();
+                        }
+                        const auto sentAt = std::chrono::steady_clock::now();
+                        std::string backError;
+                        sent["decided"] = session->DecideAgentWorkflow(revia::agents::ParentDecision::Rework, backError);
+                        sent["decideError"] = backError;
+                        sent["reportAfterDecision"] = session->AgentWorkflowStoppedReport();
+                        sent["retried"] = sent["decided"].get<bool>() &&
+                                          session->RetryAgentNode(back.value("node", std::string("analysis")), revised,
+                                              back.value("evidence", std::string("The owner sent the run back over a failed check.")), backError);
+                        sent["retryError"] = backError;
+                        const auto backDeadline = sentAt + std::chrono::seconds(back.value("waitSeconds", 600));
+                        while (sent["retried"].get<bool>() && running() && std::chrono::steady_clock::now() < backDeadline)
+                        {
+                            session->PollBackgroundEvents();
+                            std::this_thread::sleep_for(100ms);
+                        }
+                        sent["timedOut"] = running();
+                        if (running())
+                            session->CancelAgentWorkflow();
+                        sent["seconds"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - sentAt).count();
+                        outcome["sendBack"] = sent;
+                    }
+                }
+                outcome["seconds"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count();
+                record["agentStudio"] = outcome;
+                record["workflow"] = Workflow(*session);
+                std::cout << '[' << conversation.at("id").get<std::string>() << "] agent studio: " << record["workflow"].value("state", "") << " after "
+                          << static_cast<int>(outcome["seconds"].get<double>()) << "s\n  result: " << record["workflow"].value("result", "") << "\n";
             }
             transcript["conversations"].push_back(record);
             WriteJson(output / "transcript.json", transcript);
