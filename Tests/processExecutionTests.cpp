@@ -98,7 +98,9 @@ void TestProcessExecution()
     request = fixture.Request({"sleep"});
     std::stop_source stop;
     auto active = std::async(std::launch::async, [&] { return fixture.runtime.Execute(request, true, stop.get_token()); });
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    // Long enough for a busy build machine to have started the child; a stop that arrives
+    // before it exists is refused earlier and proves nothing about interrupting one.
+    std::this_thread::sleep_for(std::chrono::seconds(1));
     stop.request_stop();
     const auto cancelled = active.get();
     tests::Check(cancelled.result.process && cancelled.result.process->cancelled && !cancelled.Succeeded(),
