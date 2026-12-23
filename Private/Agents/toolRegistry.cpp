@@ -392,7 +392,8 @@ ChatTool CancelReminderTool(const ToolExecutors& executors)
 {
     ChatTool tool;
     tool.definition = {"cancel_reminder",
-        "Cancel one waiting reminder or timer when the person asks. Call list_reminders first to learn its number.",
+        "Cancel one waiting reminder or timer when the person asks. Call list_reminders first to learn its number. When one fits what "
+        "they said, cancel it without asking again; ask only when several could be meant.",
         ObjectSchema({{"number", IntegerSchema(1, 1000, "The reminder's number in list_reminders.")}}, {"number"})};
     tool.effect = ToolEffect::Effect;
     tool.oncePerTurn = true;
